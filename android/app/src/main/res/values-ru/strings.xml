@@ -1618,4 +1618,12 @@
     <string name="trash_expires">Можно восстановить до %1$s</string>
     <string name="trash_title_count">Недавно удалённые (%1$d)</string>
     <string name="copy_choose_different_file">Выберите другой файл для сохранения копии.</string>
+    <string name="split_double_view">Двойной вид</string>
+    <string name="split_exit">Выйти из двойного вида</string>
+    <string name="split_side_by_side">Рядом</string>
+    <string name="split_top_bottom">Сверху / снизу</string>
+    <string name="split_swap">Поменять панели</string>
+    <string name="split_open_here">Открыть в двойном виде</string>
+    <string name="settings_auto_resume">Открывать последний PDF</string>
+    <string name="settings_auto_resume_body">Автоматически открывать последний PDF на том же месте после внезапного выхода или нехватки памяти.</string>
 </resources>

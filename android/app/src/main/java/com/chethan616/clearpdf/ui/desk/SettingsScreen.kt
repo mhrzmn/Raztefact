@@ -248,6 +248,10 @@ private fun SettingsRoot(vm: AppViewModel, openHomeCategories: () -> Unit, openL
                     LucideIcons.PanelsTopLeft, Candy.Sky, stringResource(R.string.settings_pdf_recents_cards),
                     stringResource(R.string.settings_pdf_recents_cards_body), vm.pdfRecentsCards,
                 ) { vm.updatePdfRecentsCards(it) }
+                ToggleRow(
+                    LucideIcons.RotateCcw, Candy.Mint, stringResource(R.string.settings_auto_resume),
+                    stringResource(R.string.settings_auto_resume_body), vm.autoResumeLastPdf,
+                ) { vm.updateAutoResumeLastPdf(it) }
                 ToggleRow(LucideIcons.Sun, Candy.Tangerine, stringResource(R.string.home_keep_screen_on), stringResource(R.string.home_keep_screen_on_body), vm.keepScreenOn) { vm.updateKeepScreenOn(it) }
                 ToggleRow(LucideIcons.Smartphone, Candy.Sky, stringResource(R.string.home_status_bar_in_documents), stringResource(R.string.home_status_bar_in_documents_body), vm.statusBarInDocuments) { vm.updateStatusBarInDocuments(it) }
                 ToggleRow(LucideIcons.Hash, Candy.Mint, stringResource(R.string.home_search_count), stringResource(R.string.home_search_count_body), vm.searchCount) { vm.updateSearchCount(it) }

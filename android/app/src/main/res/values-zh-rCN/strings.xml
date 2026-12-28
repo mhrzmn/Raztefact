@@ -2005,4 +2005,12 @@
     <string name="trash_expires">可恢复至 %1$s</string>
     <string name="trash_title_count">最近删除（%1$d）</string>
     <string name="copy_choose_different_file">请选择其他文件来保存副本。</string>
+    <string name="split_double_view">双视图</string>
+    <string name="split_exit">退出双视图</string>
+    <string name="split_side_by_side">并排显示</string>
+    <string name="split_top_bottom">上下显示</string>
+    <string name="split_swap">交换窗格</string>
+    <string name="split_open_here">在双视图中打开</string>
+    <string name="settings_auto_resume">恢复上次打开的 PDF</string>
+    <string name="settings_auto_resume_body">在意外退出或低内存刷新后，自动在原来的位置重新打开上次查看的 PDF。</string>
 </resources>

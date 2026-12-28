@@ -30,6 +30,7 @@ object LucideIcons {
     val AlignLeft: ImageVector get() = Icons.AutoMirrored.Rounded.FormatAlignLeft
     val AlignRight: ImageVector get() = Icons.AutoMirrored.Rounded.FormatAlignRight
     val ArrowUpDown: ImageVector get() = Icons.Rounded.SwapVert
+    val ArrowLeftRight: ImageVector get() = Icons.Rounded.SwapHoriz
     val HardDrive: ImageVector get() = Icons.Rounded.Storage
     val Clock: ImageVector get() = Icons.Rounded.Schedule
     val AudioLines: ImageVector get() = Icons.Rounded.GraphicEq
@@ -126,6 +127,7 @@ object LucideIcons {
     val Languages: ImageVector get() = Icons.Rounded.Translate
     val Network: ImageVector get() = Icons.Rounded.AccountTree
     val Columns2: ImageVector get() = Icons.Rounded.ViewColumn
+    val Rows2: ImageVector get() = Icons.Rounded.ViewStream
     val Lock: ImageVector get() = Icons.Rounded.Lock
     val LockOpen: ImageVector get() = Icons.Rounded.LockOpen
     val Maximize: ImageVector get() = Icons.Rounded.OpenInFull

@@ -128,6 +128,16 @@ fun MoreSheet(
         }
         // how it reads
         add(com.chethan616.clearpdf.ui.glass.GlassMenuItem(stringResource(R.string.sheet_night_mode), LucideIcons.Moon, section = reading, trail = MenuTrail.Switch(ctl.nightMode)) { vm.setNightMode(doc, !ctl.nightMode) })
+        if (!doc.isOffice) {
+            add(com.chethan616.clearpdf.ui.glass.GlassMenuItem(stringResource(if (vm.isSplitView) R.string.split_exit else R.string.split_double_view), if (vm.splitVertical) LucideIcons.Rows2 else LucideIcons.Columns2, section = reading) {
+                if (vm.isSplitView) vm.exitDoubleView() else vm.startOrPickDoubleView()
+            })
+            if (vm.isSplitView) {
+                add(com.chethan616.clearpdf.ui.glass.GlassMenuItem(stringResource(if (vm.splitVertical) R.string.split_side_by_side else R.string.split_top_bottom), if (vm.splitVertical) LucideIcons.Columns2 else LucideIcons.Rows2, section = reading) {
+                    vm.toggleSplitOrientation()
+                })
+            }
+        }
         add(com.chethan616.clearpdf.ui.glass.GlassMenuItem(stringResource(R.string.sheet_view_settings), LucideIcons.Glasses, section = reading, trail = MenuTrail.Chevron) { ctl.sheet = ViewerSheet.ViewSettings })
         // the file itself: what the bar cannot hold
         if (QuickTool.Print in layout.header) add(com.chethan616.clearpdf.ui.glass.GlassMenuItem(stringResource(R.string.sheet_print), LucideIcons.Printer, section = file) { vm.print(doc) })

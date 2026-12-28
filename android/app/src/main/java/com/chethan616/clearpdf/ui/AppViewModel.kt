@@ -63,7 +63,17 @@ import kotlinx.coroutines.withContext
 data class Message(val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
 
 /** A document waiting for its password before it opens. */
-data class PasswordRequest(val uri: Uri, val file: File, val wrong: Boolean, val asTab: Boolean = false)
+data class PasswordRequest(val uri: Uri, val file: File, val wrong: Boolean, val asTab: Boolean = false, val asSplit: Boolean = false)
+
+/** A snapshot of where the reader was in a document, safe to pass off the main thread. */
+private data class ReadingPlace(
+    val uri: String,
+    val page: Int,
+    val reading: Boolean,
+    val x: Float,
+    val y: Float,
+    val zoom: Float,
+)
 
 /** Script alerts waiting at once, at most. */
 private const val MAX_SCRIPT_ALERTS = 20
@@ -71,6 +81,11 @@ private const val MAX_SCRIPT_ALERTS = 20
 /** The saved-state key of the scan in progress. */
 private const val SCAN_STATE = "scan"
 private const val PDF_RECENTS_CARDS = "pdfRecentsCards"
+private const val AUTO_RESUME_LAST_PDF = "autoResumeLastPdf"
+private const val LAST_SESSION_URI = "lastSessionUri"
+private const val LAST_SESSION_SECONDARY_URI = "lastSessionSecondaryUri"
+private const val LAST_SESSION_SPLIT_VERTICAL = "lastSessionSplitVertical"
+private const val LAST_SESSION_SPLIT_RATIO = "lastSessionSplitRatio"
 
 /**
  * The app's state: the engine, the open document, Home's lists, and the messages. [saved] keeps
@@ -90,9 +105,37 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     var document by mutableStateOf<OpenDocument?>(null)
         private set
 
+    /** The second PDF shown beside [document] in Double View, if active. */
+    var secondaryDocument by mutableStateOf<OpenDocument?>(null)
+        private set
+
+    /** Whether Double View stacks panes top/bottom instead of left/right. */
+    var splitVertical by mutableStateOf(false)
+        private set
+
+    /** Fraction of the viewer given to the primary pane in Double View (0.25..0.75). */
+    var splitRatio by androidx.compose.runtime.mutableFloatStateOf(0.5f)
+        private set
+
+    val isSplitView: Boolean get() = document != null && secondaryDocument != null && document !== secondaryDocument
+
     private val parked = androidx.compose.runtime.mutableStateListOf<OpenDocument>()
-    val openDocuments get() = listOfNotNull(document) + parked.asReversed()
+    val openDocuments get() = listOfNotNull(document, secondaryDocument) + parked.asReversed()
     private var closing = false
+    private var sessionRestoreAttempted = false
+    private val autoSaveJobs = HashMap<ULong, kotlinx.coroutines.Job>()
+
+    private fun syncImageBudgets() {
+        val primary = document ?: return
+        val secondary = secondaryDocument
+        if (secondary != null && secondary !== primary) {
+            val half = (imageBudget / 2).coerceAtLeast(12 * 1024 * 1024)
+            primary.images.setBudget(half)
+            secondary.images.setBudget(half)
+        } else {
+            primary.images.setBudget(imageBudget)
+        }
+    }
 
     private fun park(doc: OpenDocument) {
         if (doc.controller.tool != ViewerTool.None) leaveTool(doc)
@@ -104,18 +147,102 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     fun switchPdf(doc: OpenDocument) {
         if (opening || closing || readOnlyPrompt != null) return
+        if (doc === document) return
+        document?.let(::saveReadingPlace)
+        if (doc === secondaryDocument) {
+            swapSplitPanes()
+            return
+        }
         if (!parked.remove(doc)) return
         document?.let(::park)
         document = doc
+        syncImageBudgets()
+        persistSessionSnapshot()
+    }
+
+    /** Enter Double View showing [doc] beside the current document. */
+    fun enterDoubleView(doc: OpenDocument) {
+        val primary = document ?: return
+        if (opening || closing || readOnlyPrompt != null || doc === primary || doc.isOffice || primary.isOffice) return
+        if (doc === secondaryDocument) return
+        saveReadingPlace(primary)
+        saveReadingPlace(doc)
+        parked.remove(doc)
+        secondaryDocument?.let { old -> if (old !== doc) park(old) }
+        secondaryDocument = doc
+        syncImageBudgets()
+        persistSessionSnapshot()
+    }
+
+    /** Exit Double View, keeping the second PDF open as a parked tab. */
+    fun exitDoubleView() {
+        val second = secondaryDocument ?: return
+        saveReadingPlace(second)
+        secondaryDocument = null
+        park(second)
+        syncImageBudgets()
+        persistSessionSnapshot()
+    }
+
+    /** Swap the primary and secondary PDFs in Double View (so tools/search act on the other one). */
+    fun swapSplitPanes() {
+        val primary = document ?: return
+        val second = secondaryDocument ?: return
+        if (opening || closing || readOnlyPrompt != null) return
+        if (primary.controller.tool != ViewerTool.None) leaveTool(primary)
+        readAloud?.stop()
+        saveReadingPlace(primary)
+        saveReadingPlace(second)
+        document = second
+        secondaryDocument = primary
+        syncImageBudgets()
+        persistSessionSnapshot()
+    }
+
+    /** Toggle Double View between left/right side-by-side and top/bottom stack. */
+    fun toggleSplitOrientation() {
+        splitVertical = !splitVertical
+        appPrefs.edit().putBoolean(LAST_SESSION_SPLIT_VERTICAL, splitVertical).apply()
+    }
+
+    /** Update the divider position between panes; pass [persist] = true when dragging finishes. */
+    fun updateSplitRatio(ratio: Float, persist: Boolean = false) {
+        val clamped = ratio.coerceIn(0.25f, 0.75f)
+        splitRatio = clamped
+        if (persist) appPrefs.edit().putFloat(LAST_SESSION_SPLIT_RATIO, clamped).apply()
+    }
+
+    /** Start Double View: pair with another open PDF tab if one exists, else pick a PDF. */
+    fun startOrPickDoubleView() {
+        val primary = document ?: return
+        if (primary.isOffice) return
+        val otherTab = parked.lastOrNull { !it.isOffice }
+        if (otherTab != null) enterDoubleView(otherTab)
+        else pickFiles(FilePickKind.PdfSplit)
     }
 
     private fun finishClose(doc: OpenDocument) {
         if (document !== doc) {
-            parked.remove(doc)
+            if (secondaryDocument === doc) {
+                secondaryDocument = null
+                syncImageBudgets()
+                persistSessionSnapshot()
+            } else {
+                parked.remove(doc)
+            }
             return
         }
         readAloud?.stop()
-        document = parked.removeLastOrNull()
+        val promoted = secondaryDocument
+        if (promoted != null) {
+            document = promoted
+            secondaryDocument = null
+            syncImageBudgets()
+        } else {
+            document = parked.removeLastOrNull()
+            if (document != null) syncImageBudgets()
+        }
+        persistSessionSnapshot()
         if (document == null && doc.fromOtherApp) leave.trySend(Unit)
     }
 
@@ -196,12 +323,15 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     override fun onCleared() {
         val documents = openDocuments
+        val places = documents.mapNotNull(::captureReadingPlace)
+        persistSessionSnapshot(sync = true)
         val eng = engine
         if (eng != null && documents.isNotEmpty()) {
             // The engine is process-wide. Release this window's handles even when Android finishes
             // its activity without sending Back for each tab. Keep working copies for recovery.
             kotlinx.coroutines.CoroutineScope(Dispatchers.Main.immediate).launch {
                 try {
+                    withContext(Dispatchers.IO) { places.forEach { writeReadingPlace(it) } }
                     for (doc in documents) {
                         save(doc, quiet = true)
                         runCatching { eng.command { close(doc.id, false) } }
@@ -258,9 +388,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         copy: File? = null,
         fromPreview: Boolean = false,
         asTab: Boolean = false,
+        asSplit: Boolean = false,
     ) {
-        if (!appPrefs.getBoolean(PDF_RECENTS_CARDS, false) || pendingTool != null || openDocuments.any { it.source == uri }) {
-            open(uri, fromOtherApp = fromOtherApp, copy = copy, fromPreview = fromPreview, asTab = asTab)
+        if (asSplit || !appPrefs.getBoolean(PDF_RECENTS_CARDS, false) || pendingTool != null || openDocuments.any { it.source == uri }) {
+            open(uri, fromOtherApp = fromOtherApp, copy = copy, fromPreview = fromPreview, asTab = asTab, asSplit = asSplit)
             return
         }
         viewModelScope.launch {
@@ -310,10 +441,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
      * [fromOtherApp]: another app opened it, so closing it goes back to that app rather than Home,
      * as the reference does (#47).
      */
-    fun open(uri: Uri, password: String? = null, fromOtherApp: Boolean = false, copy: File? = null, fromPreview: Boolean = false, asTab: Boolean = false) {
+    fun open(uri: Uri, password: String? = null, fromOtherApp: Boolean = false, copy: File? = null, fromPreview: Boolean = false, asTab: Boolean = false, asSplit: Boolean = false) {
         if (opening || closing) return
         openDocuments.firstOrNull { it.source == uri }?.let {
-            switchPdf(it)
+            if (asSplit) enterDoubleView(it) else switchPdf(it)
             if (document === it) startPendingTool(it)
             return
         }
@@ -342,14 +473,14 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
                         copy.extension.equals("pdf", ignoreCase = true) && copy.canonicalFile == uri.path?.let { File(it).canonicalFile }
                     if (copy == null || sharesOriginal) files.workingCopy(uri) else copy
                 }
-                openFile(eng, uri, file, password, asTab = asTab)
+                openFile(eng, uri, file, password, asTab = asTab, asSplit = asSplit)
             } catch (e: java.io.FileNotFoundException) {
                 // Moved or deleted since it was opened, or a link a file manager lent that a
                 // restart ended (#50; its provider no longer finds it): PdfCraft's own copy opens
                 // if it kept one, as below; otherwise it leaves Recent.
                 val copy = withContext(Dispatchers.IO) { files.existingCopy(uri) }
                 if (copy != null) {
-                    openFile(eng, uri, copy, password, asTab = asTab)
+                    openFile(eng, uri, copy, password, asTab = asTab, asSplit = asSplit)
                     tell(text(R.string.msg_opened_own_copy))
                 } else {
                     withContext(Dispatchers.IO) { recents.remove(setOf(uri.toString())) }
@@ -363,11 +494,11 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
                 // can't write to); the original needs opening again from the app it's in.
                 val copy = withContext(Dispatchers.IO) { files.existingCopy(uri) }
                 if (copy != null) {
-                    openFile(eng, uri, copy, password, asTab = asTab)
+                    openFile(eng, uri, copy, password, asTab = asTab, asSplit = asSplit)
                     tell(text(R.string.msg_opened_own_copy))
                 } else {
                     tell(text(R.string.msg_file_access_lost), text(R.string.home_open_file)) {
-                        pickFiles(if (asTab) FilePickKind.PdfTab else FilePickKind.Open)
+                        pickFiles(if (asSplit) FilePickKind.PdfSplit else if (asTab) FilePickKind.PdfTab else FilePickKind.Open)
                     }
                 }
             } catch (e: Exception) {
@@ -404,16 +535,16 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         viewModelScope.launch {
             opening = true
             try {
-                openFile(eng, req.uri, req.file, password, asTab = req.asTab)
+                openFile(eng, req.uri, req.file, password, asTab = req.asTab, asSplit = req.asSplit)
             } finally {
                 opening = false
             }
         }
     }
 
-    private suspend fun openFile(eng: Engine, uri: Uri, file: File, password: String?, asPages: Boolean = false, asTab: Boolean = false) {
+    private suspend fun openFile(eng: Engine, uri: Uri, file: File, password: String?, asPages: Boolean = false, asTab: Boolean = false, asSplit: Boolean = false) {
         // a Markdown file opens as a note (#136), unless asked for as pages (or it isn't UTF-8 text)
-        if (!asTab && !asPages && DocumentTypes.isMarkdownName(file.name)) {
+        if (!asTab && !asSplit && !asPages && DocumentTypes.isMarkdownName(file.name)) {
             val text = withContext(Dispatchers.IO) { markdownText(file) }
             if (text != null) {
                 val source = uri.takeIf { it.scheme == "content" || it.scheme == "file" }
@@ -428,7 +559,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             }
         }
         // a mind map (OPML) opens as a map to look at, and can be made into a mind-map note
-        if (!asTab && DocumentTypes.isMindMapName(file.name)) {
+        if (!asTab && !asSplit && DocumentTypes.isMindMapName(file.name)) {
             val doc = withContext(Dispatchers.IO) {
                 runCatching { if (file.length() < 8L shl 20) com.chethan616.clearpdf.ui.notes.mindFromFile(file.readText()) else null }.getOrNull()
             } ?: return tell(text(R.string.msg_not_map))
@@ -440,7 +571,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             return
         }
         // a picture opens in the photo editor (over whatever is open), and is kept in Recent
-        if (!asTab && DocumentTypes.isImageName(file.name)) {
+        if (!asTab && !asSplit && DocumentTypes.isImageName(file.name)) {
             editingImage = OpenedImage(uri, file, otherAppUri == uri)
             withContext(Dispatchers.IO) {
                 recents.touch(RecentFile(uri.toString(), file.name, System.currentTimeMillis(), 1, file.length(), 0))
@@ -450,7 +581,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         }
         try {
             val info = eng.command { open(file.absolutePath, password) }
-            if (asTab && info.kind != com.chethan616.clearpdf.core.DocumentKind.PDF) {
+            if ((asTab || asSplit) && info.kind != com.chethan616.clearpdf.core.DocumentKind.PDF) {
                 eng.command { close(info.id, true) }
                 return tell(text(R.string.pdf_tab_requires_pdf))
             }
@@ -468,27 +599,41 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             doc.controller.nightMode = savedNightMode
             if (savedPageMode != doc.viewer.mode) doc.viewer.switchMode(savedPageMode)
             doc.viewer.showColumns(if (twoPages) 2 else 1)
-            document?.let { previous ->
-                if (asTab && !previous.isOffice) park(previous)
-                else saveAndClose(eng, previous)
+            if (asSplit && document != null && !document!!.isOffice) {
+                secondaryDocument?.let(::park)
+                secondaryDocument = doc
+            } else {
+                document?.let { previous ->
+                    if (asTab && !previous.isOffice) park(previous)
+                    else {
+                        secondaryDocument?.let { second ->
+                            saveReadingPlace(second)
+                            park(second)
+                            secondaryDocument = null
+                        }
+                        saveAndClose(eng, previous)
+                    }
+                }
+                // a file left in Reading Mode reopens in it, unless it was opened for a tool
+                doc.readingMode = recent?.reading == true && pendingTool == null
+                document = doc
             }
-            // a file left in Reading Mode reopens in it, unless it was opened for a tool
-            doc.readingMode = recent?.reading == true && pendingTool == null
-            document = doc
+            syncImageBudgets()
             if (doc.info.signed) announceSignatures(doc)
             // a PowerPoint 97-2003 file shows its slides' text: say so, once, as it opens
             if (doc.info.name.substringAfterLast('.').lowercase() in setOf("ppt", "pps", "pot")) tell(text(R.string.msg_ppt_text_only))
-            startPendingTool(doc)
+            if (!asSplit) startPendingTool(doc)
             doc.pendingPage = recent?.lastPage?.takeIf { it in 0 until info.pages.size }
             doc.pendingSpot = recent?.takeIf { doc.pendingPage != null && it.lastX >= 0f && it.lastY >= 0f }?.let { Triple(it.lastX, it.lastY, it.lastZoom) }
+            persistSessionSnapshot()
             withContext(Dispatchers.IO) {
                 recents.touch(RecentFile(uri.toString(), info.name, System.currentTimeMillis(), info.pages.size, file.length(), recent?.lastPage ?: 0))
             }
             refreshRecents()
         } catch (e: MobileException.NeedsPassword) {
-            passwordRequest = PasswordRequest(uri, file, wrong = false, asTab = asTab)
+            passwordRequest = PasswordRequest(uri, file, wrong = false, asTab = asTab, asSplit = asSplit)
         } catch (e: MobileException.WrongPassword) {
-            passwordRequest = PasswordRequest(uri, file, wrong = true, asTab = asTab)
+            passwordRequest = PasswordRequest(uri, file, wrong = true, asTab = asTab, asSplit = asSplit)
         } catch (e: MobileException) {
             tell(e.userMessage)
         }
@@ -577,22 +722,110 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         }
     }
 
-    private suspend fun saveAndClose(eng: Engine, doc: OpenDocument) {
+    /** Snapshot where [doc] is currently scrolled, safe to read on the main thread. */
+    private fun captureReadingPlace(doc: OpenDocument): ReadingPlace? {
+        val src = doc.source ?: return null
         val reading = doc.readingMode
         val pending = doc.pendingPage
-        // the spot at the screen's top-left and the zoom, to reopen there (as the reference does)
         val v = doc.viewer
-        val spot = if (pending == null && v.mode == com.chethan616.clearpdf.ui.viewer.PageMode.Continuous) v.screenToPage(androidx.compose.ui.geometry.Offset(0f, v.padTop), nearest = true) else null
+        if (pending == null && !reading && v.viewW <= 0f) return null
+        val spot = if (pending == null && v.viewW > 0f && v.mode == com.chethan616.clearpdf.ui.viewer.PageMode.Continuous) {
+            v.screenToPage(androidx.compose.ui.geometry.Offset(0f, v.padTop), nearest = true)
+        } else null
         val zoom = v.zoom
-        withContext(Dispatchers.IO) {
-            // in Reading Mode the page canvas has no layout: the page read is the pending one
-            val page = pending ?: spot?.page ?: v.currentPage
-            doc.source?.let { src ->
-                recents.update(src.toString()) {
-                    it.copy(lastPage = page, reading = reading, lastX = spot?.x ?: -1f, lastY = spot?.y ?: -1f, lastZoom = if (spot != null) zoom else 1f)
+        val page = pending ?: spot?.page ?: v.currentPage
+        return ReadingPlace(src.toString(), page, reading, spot?.x ?: -1f, spot?.y ?: -1f, if (spot != null) zoom else 1f)
+    }
+
+    private fun writeReadingPlace(place: ReadingPlace) {
+        recents.update(place.uri) {
+            it.copy(lastPage = place.page, reading = place.reading, lastX = place.x, lastY = place.y, lastZoom = place.zoom)
+        }
+    }
+
+    /** Persist [doc]'s exact reading position in the background (safe to call on scroll debounce). */
+    fun saveReadingPlace(doc: OpenDocument) {
+        val place = captureReadingPlace(doc) ?: return
+        viewModelScope.launch(Dispatchers.IO) { writeReadingPlace(place) }
+    }
+
+    /** Save which PDF(s) are currently open so a sudden low-RAM exit can reopen them exactly. */
+    private fun persistSessionSnapshot(sync: Boolean = false) {
+        val editor = appPrefs.edit()
+        val primary = document?.source?.toString()
+        val secondary = secondaryDocument?.source?.toString()
+        if (primary != null) editor.putString(LAST_SESSION_URI, primary) else editor.remove(LAST_SESSION_URI)
+        if (primary != null && secondary != null) editor.putString(LAST_SESSION_SECONDARY_URI, secondary)
+        else editor.remove(LAST_SESSION_SECONDARY_URI)
+        editor.putBoolean(LAST_SESSION_SPLIT_VERTICAL, splitVertical)
+        editor.putFloat(LAST_SESSION_SPLIT_RATIO, splitRatio)
+        if (sync) editor.commit() else editor.apply()
+    }
+
+    /** Restore the last open PDF (and Double View pair, if any) on cold start after a low-RAM kill. */
+    fun restoreLastSessionIfNeeded() {
+        if (sessionRestoreAttempted) return
+        sessionRestoreAttempted = true
+        splitVertical = appPrefs.getBoolean(LAST_SESSION_SPLIT_VERTICAL, false)
+        splitRatio = appPrefs.getFloat(LAST_SESSION_SPLIT_RATIO, 0.5f).coerceIn(0.25f, 0.75f)
+        if (!autoResumeLastPdf || document != null || opening) return
+        val primaryRaw = appPrefs.getString(LAST_SESSION_URI, null)?.takeIf { it.isNotBlank() } ?: return
+        val secondaryRaw = appPrefs.getString(LAST_SESSION_SECONDARY_URI, null)?.takeIf { it.isNotBlank() }
+        val primaryUri = runCatching { Uri.parse(primaryRaw) }.getOrNull() ?: run {
+            appPrefs.edit().remove(LAST_SESSION_URI).remove(LAST_SESSION_SECONDARY_URI).apply()
+            return
+        }
+        val secondaryUri = secondaryRaw?.takeIf { it != primaryRaw }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        viewModelScope.launch {
+            val eng = engine ?: application.engine.await().getOrNull() ?: return@launch
+            if (document != null || opening) return@launch
+            opening = true
+            try {
+                val primaryFile = resolveFileForRestore(primaryUri)
+                if (primaryFile == null) {
+                    appPrefs.edit().remove(LAST_SESSION_URI).remove(LAST_SESSION_SECONDARY_URI).apply()
+                    return@launch
                 }
+                openFile(eng, primaryUri, primaryFile, password = null, asTab = false, asSplit = false)
+                if (document != null && !document!!.isOffice && secondaryUri != null) {
+                    val secondFile = resolveFileForRestore(secondaryUri)
+                    if (secondFile != null) {
+                        openFile(eng, secondaryUri, secondFile, password = null, asTab = false, asSplit = true)
+                    } else {
+                        persistSessionSnapshot()
+                    }
+                }
+            } finally {
+                opening = false
             }
         }
+    }
+
+    private suspend fun resolveFileForRestore(uri: Uri): File? = withContext(Dispatchers.IO) {
+        try {
+            files.keepAccess(uri)
+            files.workingCopy(uri)
+        } catch (_: Exception) {
+            files.existingCopy(uri)
+        }
+    }
+
+    /** Schedule a short debounced save of dirty edits so low-RAM kills don't lose work. */
+    private fun scheduleAutoSave(doc: OpenDocument) {
+        if (!doc.info.dirty || !doc.writable) return
+        autoSaveJobs.remove(doc.id)?.cancel()
+        autoSaveJobs[doc.id] = viewModelScope.launch {
+            delay(1_500)
+            if (doc in openDocuments && doc.info.dirty && doc.writable && !closing) {
+                save(doc, quiet = true)
+            }
+            autoSaveJobs.remove(doc.id)
+        }
+    }
+
+    private suspend fun saveAndClose(eng: Engine, doc: OpenDocument) {
+        val place = captureReadingPlace(doc)
+        if (place != null) withContext(Dispatchers.IO) { writeReadingPlace(place) }
         save(doc)
         // Recent shows the size the file has now, not the size it had when opened
         withContext(Dispatchers.IO) {
@@ -602,6 +835,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     }
 
     private suspend fun closeQuietly(eng: Engine, doc: OpenDocument) {
+        autoSaveJobs.remove(doc.id)?.cancel()
         runCatching { eng.command { close(doc.id, true) } }
         doc.images.close()
         doc.search.clear()
@@ -609,21 +843,27 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         doc.source?.let { src -> withContext(Dispatchers.IO) { runCatching { files.dropCopyIfReachable(src) } } }
     }
 
-    /** The app went to the background: save the open document, as the reference does. */
+    /** The app went to the background: save the open documents and exact reading places. */
     fun onPause() {
-        val doc = document ?: return
-        if (doc.controller.tool == ViewerTool.Draw) doc.commitTool?.invoke()
-        val inactive = parked.toList()
+        val docs = openDocuments
+        if (docs.isEmpty()) return
+        val doc = document
+        if (doc != null && doc.controller.tool == ViewerTool.Draw) doc.commitTool?.invoke()
+        val places = docs.mapNotNull(::captureReadingPlace)
+        persistSessionSnapshot(sync = true)
         val word = wordEditing
-        val choosingCopy = copyOf === doc
+        val choosingCopy = doc != null && copyOf === doc
         viewModelScope.launch {
+            withContext(Dispatchers.IO) { places.forEach { writeReadingPlace(it) } }
             // typing on the page, and in a Word document, is part of the document: Android may kill
             // the process after this pause, and a paragraph still only in a draft would go with it
             // (F11). Both are written before the save, which is what makes them safe here.
-            writeEditingParagraph(doc)
+            if (doc != null) writeEditingParagraph(doc)
             if (word != null) commitWordPara(word)
-            if (!choosingCopy) save(doc)
-            inactive.forEach { save(it) }
+            for (d in docs) {
+                if (d === doc && choosingCopy) continue
+                save(d, quiet = true)
+            }
         }
     }
 
@@ -646,6 +886,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
      */
     suspend fun save(doc: OpenDocument, quiet: Boolean = false): Boolean {
         val eng = engine ?: return false
+        autoSaveJobs.remove(doc.id)?.cancel()
         if (!doc.info.dirty && !doc.notWrittenBack) return true
         return try {
             // an office document is saved by its own engine, in its own format, into the working copy
@@ -681,6 +922,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         val changed = info.generation != doc.info.generation
         doc.update(info)
         if (changed) loadLinks(eng, doc)
+        if (info.dirty && doc.writable) scheduleAutoSave(doc)
     }
 
     private suspend fun loadLinks(eng: Engine, doc: OpenDocument) {
@@ -1318,6 +1560,22 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     fun updatePdfRecentsCards(on: Boolean) {
         pdfRecentsCards = on
         appPrefs.edit().putBoolean(PDF_RECENTS_CARDS, on).apply()
+    }
+
+    /** Automatically reopen the last viewed PDF (and exact spot) after a sudden exit or refresh. */
+    var autoResumeLastPdf by mutableStateOf(appPrefs.getBoolean(AUTO_RESUME_LAST_PDF, true))
+        private set
+
+    fun updateAutoResumeLastPdf(on: Boolean) {
+        autoResumeLastPdf = on
+        appPrefs.edit().putBoolean(AUTO_RESUME_LAST_PDF, on).apply()
+        if (!on) appPrefs.edit().remove(LAST_SESSION_URI).remove(LAST_SESSION_SECONDARY_URI).apply()
+        else persistSessionSnapshot()
+    }
+
+    init {
+        splitVertical = appPrefs.getBoolean(LAST_SESSION_SPLIT_VERTICAL, false)
+        splitRatio = appPrefs.getFloat(LAST_SESSION_SPLIT_RATIO, 0.5f).coerceIn(0.25f, 0.75f)
     }
 
     /** Fixed window brightness in the reader, or null to let Android control it. */
@@ -2834,6 +3092,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
                 }
             }
             FilePickKind.PdfTab -> openForReading(uris.first(), asTab = true)
+            FilePickKind.PdfSplit -> openForReading(uris.first(), asSplit = true)
             FilePickKind.Open -> openForReading(uris.first())
             FilePickKind.DigitalId -> viewModelScope.launch {
                 val uri = uris.first()
@@ -3467,6 +3726,12 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     fun onAppStopped() {
         awaySince = android.os.SystemClock.elapsedRealtime()
+        val docs = openDocuments
+        if (docs.isNotEmpty()) {
+            val places = docs.mapNotNull(::captureReadingPlace)
+            persistSessionSnapshot(sync = true)
+            viewModelScope.launch(Dispatchers.IO) { places.forEach { writeReadingPlace(it) } }
+        }
     }
 
     /** Back after a minute or more away (not a quick trip to the camera or a file picker): locked again. */

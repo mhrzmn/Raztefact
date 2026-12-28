@@ -11,6 +11,15 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Arrangement
+import com.chethan616.clearpdf.ui.glass.Capsule
+import com.chethan616.clearpdf.ui.glass.RoundedRectangle
+import com.chethan616.clearpdf.ui.theme.ClearType
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -149,21 +158,21 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     // the quick toolbar grows with a large font setting: the page area leaves room for that too
     var quickExtraPx by remember { mutableIntStateOf(0) }
     val bottomPx = with(density) { if (ctl.tool == ViewerTool.None) QuickBarHeight.toPx() + quickExtraPx else BottomBarHeight.toPx() }
+    val secondDoc = vm.secondaryDocument?.takeIf { it !== doc && !doc.isOffice }
+    val splitVertical = vm.splitVertical
     // keyed on the document too: one opened over another (Create, Combine) has a fresh page view
-    LaunchedEffect(doc, statusPx, navPx, ctl.tool, vm.readingMode, bottomPx, vm.barsOverPage) {
+    LaunchedEffect(doc, secondDoc, splitVertical, statusPx, navPx, ctl.tool, vm.readingMode, bottomPx, vm.barsOverPage) {
         // Keep the page viewport fixed while Find replaces the top bar. Releasing the bottom-bar
         // space here shifts every page at the same time as the search pill animates.
         val bottomShown = !vm.readingMode
-        if (vm.barsOverPage) {
-            // over the page: it runs from the top of the screen, under the camera, and on under the
-            // dock; the glass bars float over it (only the gesture bar is kept clear)
-            doc.viewer.setPadding(top = 0f, bottom = navPx)
+        val topPad = if (vm.barsOverPage) 0f else if (vm.readingMode) statusPx else statusPx + topPx
+        val fullBottomPad = if (vm.barsOverPage) navPx else if (bottomShown) bottomPx + navPx else navPx
+        if (secondDoc != null && splitVertical) {
+            doc.viewer.setPadding(top = topPad, bottom = 0f)
+            secondDoc.viewer.setPadding(top = 0f, bottom = fullBottomPad)
         } else {
-            // beside the page: the page area runs between the top row and the dock, so neither covers it
-            doc.viewer.setPadding(
-                top = if (vm.readingMode) statusPx else statusPx + topPx,
-                bottom = if (bottomShown) bottomPx + navPx else navPx,
-            )
+            doc.viewer.setPadding(top = topPad, bottom = fullBottomPad)
+            secondDoc?.viewer?.setPadding(top = 0f, bottom = fullBottomPad)
         }
     }
 
@@ -176,6 +185,38 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                 doc.pendingPage = null
                 doc.pendingSpot = null
             }
+        }
+    }
+
+    // Continuously persist exact reading position so sudden low-RAM exits still resume here.
+    LaunchedEffect(doc) {
+        snapshotFlow {
+            Triple(doc.viewer.scrollX, doc.viewer.scrollY, doc.viewer.zoom) to (doc.viewer.currentPage to doc.readingMode)
+        }.collectLatest {
+            delay(900)
+            if (doc.pendingPage == null) vm.saveReadingPlace(doc)
+        }
+    }
+
+    // Reopen and continuously save reading position for the second PDF in Double View.
+    LaunchedEffect(secondDoc) {
+        if (secondDoc == null) return@LaunchedEffect
+        snapshotFlow { secondDoc.viewer.viewW }.collect { w ->
+            if (w > 0f && !secondDoc.readingMode) secondDoc.pendingPage?.let { p ->
+                val spot = secondDoc.pendingSpot
+                if (spot != null) secondDoc.viewer.showSpot(p, spot.first, spot.second, spot.third) else secondDoc.viewer.goToPage(p)
+                secondDoc.pendingPage = null
+                secondDoc.pendingSpot = null
+            }
+        }
+    }
+    LaunchedEffect(secondDoc) {
+        if (secondDoc == null) return@LaunchedEffect
+        snapshotFlow {
+            Triple(secondDoc.viewer.scrollX, secondDoc.viewer.scrollY, secondDoc.viewer.zoom) to (secondDoc.viewer.currentPage to secondDoc.readingMode)
+        }.collectLatest {
+            delay(900)
+            if (secondDoc.pendingPage == null) vm.saveReadingPlace(secondDoc)
         }
     }
 
@@ -244,73 +285,89 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     // costs bandwidth on every frame of a scroll)
     Box(Modifier.fillMaxSize()) {
         val gesturesForTool = ctl.tool == ViewerTool.None || ctl.tool == ViewerTool.Edit
+        val primaryCanvas: @Composable () -> Unit = {
+            if (vm.readingMode) ReadingModeContent(
+                vm, doc,
+                // the text stays put when the bars hide, as the pages do
+                top = with(density) { (statusPx + topPx).toDp() },
+                bottom = with(density) { doc.viewer.padBottom.toDp() },
+                onTap = { ctl.toggleBars() },
+                onScroll = { dy, atTop -> ctl.onUserScroll(dy / density.density, atTop) },
+            ) else PageCanvas(
+                state = doc.viewer,
+                images = doc.images,
+                generation = doc.info.generation.toLong(),
+                look = canvasLook,
+                gap = with(density) { (if (c.dark) 3f else 4f).toDp() },
+                gesturesEnabled = gesturesForTool,
+                // the bars slip away as the reader scrolls on, and return as they scroll back (or reach the top)
+                onScroll = { dy -> ctl.onUserScroll(dy / density.density, doc.viewer.scrollY <= 8f) },
+                onTap = { p, at ->
+                    when {
+                        vm.wordEditing == doc && at != null -> vm.wordTap(doc, at)
+                        selection.selection != null -> selection.clear()
+                        ctl.tool == ViewerTool.Edit -> vm.editTap(doc, at)
+                        vm.tapField(doc, at) -> Unit
+                        vm.tapComment(doc, at) -> Unit
+                        vm.tapLink(doc, at) -> Unit
+                        // while reading aloud, a word moves the reading there; anywhere else shows or hides the bars
+                        vm.readAloud != null && at != null && ctl.tool == ViewerTool.None -> scope.launch {
+                            val slop = 12f / doc.viewer.pixelsPerPoint(at.page).coerceAtLeast(0.1f) * density.density
+                            if (!vm.readAloudAt(doc, at, slop)) ctl.toggleBars()
+                        }
+                        doc.viewer.mode == PageMode.SinglePage && doc.viewer.zoom <= 1.01f && edgeTap(p.x, doc.viewer.viewW) != 0 -> {
+                            doc.viewer.goToPage(doc.viewer.currentPage + edgeTap(p.x, doc.viewer.viewW))
+                            ctl.barsVisible = false
+                        }
+                        else -> ctl.toggleBars()
+                    }
+                },
+                // a double tap zooms with the bars out of the way, as the reference's does
+                onDoubleTap = { if (ctl.tool == ViewerTool.None && !ctl.searching) ctl.barsVisible = false },
+                // with no tool out, a mouse drag selects text, as a desktop does
+                onMouseSelect = if (ctl.tool == ViewerTool.None) selection::selectSpan else null,
+                onMouseHover = { p ->
+                    val v = doc.viewer
+                    val corner = with(density) { p.x > v.viewW - ZOOM_CORNER_WIDTH.toPx() && p.y > v.viewH - ZOOM_CORNER_HEIGHT.toPx() }
+                    if (desktop && corner) zoomButtons.poke()
+                },
+                onWheelZoom = { if (desktop) zoomButtons.poke() },
+                onLongPress = { p, at ->
+                    if (at != null && vm.wordEditing == doc) vm.wordSelectWord(doc, at)
+                    else if (at != null) scope.launch {
+                        val slop = 12f / doc.viewer.pixelsPerPoint(at.page).coerceAtLeast(0.1f) * density.density
+                        // no word there: a picture, or the page menu, as the reference's long press
+                        if (!selection.selectWordAt(at, slop) && ctl.tool == ViewerTool.None && !vm.readingMode) vm.longPressPage(doc, at, p)
+                    }
+                },
+                overlay = {
+                    if (ctl.tool == ViewerTool.None || ctl.tool == ViewerTool.FillSign) drawFieldTints(doc)
+                    if (ctl.tool == ViewerTool.None) drawSignatureBadges(doc)
+                    if (!doc.info.commentsHidden) drawNotes(doc, ctl.nightMode, vm.selectedComment?.takeIf { it.first === doc }?.second)
+                    vm.selectedComment?.takeIf { it.first === doc }?.second?.let { drawCommentSelection(doc, it) }
+                    vm.readAloud?.let { drawReadAloud(doc, it) }
+                    drawSearchHits(doc)
+                    drawSelection(doc)
+                    drawLinkFlash(doc)
+                },
+            )
+        }
         // (Reading Mode's text has no ground of its own: the desk goes in under it, inside the backdrop)
         Box(Modifier.fillMaxSize().layerBackdrop(pagesBackdrop).then(if (vm.readingMode) Modifier.background(c.desk) else Modifier)) {
-        if (vm.readingMode) ReadingModeContent(
-            vm, doc,
-            // the text stays put when the bars hide, as the pages do
-            top = with(density) { (statusPx + topPx).toDp() },
-            bottom = with(density) { doc.viewer.padBottom.toDp() },
-            onTap = { ctl.toggleBars() },
-            onScroll = { dy, atTop -> ctl.onUserScroll(dy / density.density, atTop) },
-        ) else PageCanvas(
-            state = doc.viewer,
-            images = doc.images,
-            generation = doc.info.generation.toLong(),
-            look = canvasLook,
-            gap = with(density) { (if (c.dark) 3f else 4f).toDp() },
-            gesturesEnabled = gesturesForTool,
-            // the bars slip away as the reader scrolls on, and return as they scroll back (or reach the top)
-            onScroll = { dy -> ctl.onUserScroll(dy / density.density, doc.viewer.scrollY <= 8f) },
-            onTap = { p, at ->
-                when {
-                    vm.wordEditing == doc && at != null -> vm.wordTap(doc, at)
-                    selection.selection != null -> selection.clear()
-                    ctl.tool == ViewerTool.Edit -> vm.editTap(doc, at)
-                    vm.tapField(doc, at) -> Unit
-                    vm.tapComment(doc, at) -> Unit
-                    vm.tapLink(doc, at) -> Unit
-                    // while reading aloud, a word moves the reading there; anywhere else shows or hides the bars
-                    vm.readAloud != null && at != null && ctl.tool == ViewerTool.None -> scope.launch {
-                        val slop = 12f / doc.viewer.pixelsPerPoint(at.page).coerceAtLeast(0.1f) * density.density
-                        if (!vm.readAloudAt(doc, at, slop)) ctl.toggleBars()
-                    }
-                    doc.viewer.mode == PageMode.SinglePage && doc.viewer.zoom <= 1.01f && edgeTap(p.x, doc.viewer.viewW) != 0 -> {
-                        doc.viewer.goToPage(doc.viewer.currentPage + edgeTap(p.x, doc.viewer.viewW))
-                        ctl.barsVisible = false
-                    }
-                    else -> ctl.toggleBars()
-                }
-            },
-            // a double tap zooms with the bars out of the way, as the reference's does
-            onDoubleTap = { if (ctl.tool == ViewerTool.None && !ctl.searching) ctl.barsVisible = false },
-            // with no tool out, a mouse drag selects text, as a desktop does
-            onMouseSelect = if (ctl.tool == ViewerTool.None) selection::selectSpan else null,
-            onMouseHover = { p ->
-                val v = doc.viewer
-                val corner = with(density) { p.x > v.viewW - ZOOM_CORNER_WIDTH.toPx() && p.y > v.viewH - ZOOM_CORNER_HEIGHT.toPx() }
-                if (desktop && corner) zoomButtons.poke()
-            },
-            onWheelZoom = { if (desktop) zoomButtons.poke() },
-            onLongPress = { p, at ->
-                if (at != null && vm.wordEditing == doc) vm.wordSelectWord(doc, at)
-                else if (at != null) scope.launch {
-                    val slop = 12f / doc.viewer.pixelsPerPoint(at.page).coerceAtLeast(0.1f) * density.density
-                    // no word there: a picture, or the page menu, as the reference's long press
-                    if (!selection.selectWordAt(at, slop) && ctl.tool == ViewerTool.None && !vm.readingMode) vm.longPressPage(doc, at, p)
-                }
-            },
-            overlay = {
-                if (ctl.tool == ViewerTool.None || ctl.tool == ViewerTool.FillSign) drawFieldTints(doc)
-                if (ctl.tool == ViewerTool.None) drawSignatureBadges(doc)
-                if (!doc.info.commentsHidden) drawNotes(doc, ctl.nightMode, vm.selectedComment?.takeIf { it.first === doc }?.second)
-                vm.selectedComment?.takeIf { it.first === doc }?.second?.let { drawCommentSelection(doc, it) }
-                vm.readAloud?.let { drawReadAloud(doc, it) }
-                drawSearchHits(doc)
-                drawSelection(doc)
-                drawLinkFlash(doc)
-            },
-        )
+            if (secondDoc == null) {
+                primaryCanvas()
+            } else {
+                DoubleViewLayout(
+                    vm = vm,
+                    second = secondDoc,
+                    vertical = splitVertical,
+                    ratio = vm.splitRatio,
+                    topInsetDp = if (ctl.barsVisible) with(density) { (statusPx + topPx).toDp() } else with(density) { statusPx.toDp() },
+                    look = canvasLook,
+                    primary = primaryCanvas,
+                    onTapSecondary = { ctl.toggleBars() },
+                )
+            }
         }
 
         CompositionLocalProvider(LocalBackdrop provides pagesBackdrop) {
@@ -825,4 +882,135 @@ private fun SelectionLens(pages: com.kyant.backdrop.Backdrop, at: Offset) {
                 },
             ),
     )
+}
+
+/** Two independent PDF panes with a draggable divider and a compact header on the second pane. */
+@Composable
+private fun DoubleViewLayout(
+    vm: AppViewModel,
+    second: OpenDocument,
+    vertical: Boolean,
+    ratio: Float,
+    topInsetDp: androidx.compose.ui.unit.Dp,
+    look: CanvasLook,
+    primary: @Composable () -> Unit,
+    onTapSecondary: () -> Unit,
+) {
+    val c = pdfColors
+    val density = LocalDensity.current
+    val dividerThickness = 14.dp
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val totalPx = with(density) { (if (vertical) maxHeight else maxWidth).toPx() }.coerceAtLeast(1f)
+        val divider: @Composable () -> Unit = {
+            val handleModifier = if (vertical) {
+                Modifier.fillMaxWidth().height(dividerThickness)
+            } else {
+                Modifier.fillMaxHeight().width(dividerThickness)
+            }
+            Box(
+                handleModifier
+                    .background(c.surface.copy(alpha = 0.92f))
+                    .pointerInput(vertical, totalPx) {
+                        detectDragGestures(
+                            onDragEnd = { vm.updateSplitRatio(vm.splitRatio, persist = true) },
+                            onDragCancel = { vm.updateSplitRatio(vm.splitRatio, persist = true) },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val delta = if (vertical) dragAmount.y else dragAmount.x
+                                vm.updateSplitRatio(vm.splitRatio + delta / totalPx, persist = false)
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    (if (vertical) Modifier.width(38.dp).height(4.dp) else Modifier.width(4.dp).height(38.dp))
+                        .clip(Capsule)
+                        .background(c.textSecondary.copy(alpha = 0.55f)),
+                )
+            }
+        }
+        val secondaryPane: @Composable () -> Unit = {
+            Column(Modifier.fillMaxSize()) {
+                if (!vertical) Spacer(Modifier.height(topInsetDp))
+                SecondaryPaneBar(vm = vm, doc = second, vertical = vertical)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    PageCanvas(
+                        state = second.viewer,
+                        images = second.images,
+                        generation = second.info.generation.toLong(),
+                        look = look,
+                        gap = with(density) { (if (c.dark) 3f else 4f).toDp() },
+                        gesturesEnabled = true,
+                        onTap = { _, _ -> onTapSecondary() },
+                    )
+                }
+            }
+        }
+        if (vertical) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(ratio).fillMaxWidth()) { primary() }
+                divider()
+                Box(Modifier.weight(1f - ratio).fillMaxWidth()) { secondaryPane() }
+            }
+        } else {
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(ratio).fillMaxHeight()) { primary() }
+                divider()
+                Box(Modifier.weight(1f - ratio).fillMaxHeight()) { secondaryPane() }
+            }
+        }
+    }
+}
+
+/** Compact header above the second PDF pane: title, page count, orientation toggle, swap, close. */
+@Composable
+private fun SecondaryPaneBar(vm: AppViewModel, doc: OpenDocument, vertical: Boolean) {
+    val c = pdfColors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(c.surface.copy(alpha = 0.94f))
+            .border(0.5.dp, c.textSecondary.copy(alpha = 0.2f), RoundedRectangle(0.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+            Text(
+                doc.title,
+                style = ClearType.Label,
+                color = c.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                stringResource(R.string.desk_page_of, (doc.viewer.currentPage + 1).coerceAtMost(doc.pageCount), doc.pageCount),
+                style = ClearType.Caption,
+                color = c.textSecondary,
+                maxLines = 1,
+            )
+        }
+        BarIcon(
+            if (vertical) LucideIcons.Columns2 else LucideIcons.Rows2,
+            stringResource(if (vertical) R.string.split_side_by_side else R.string.split_top_bottom),
+            onClick = { vm.toggleSplitOrientation() },
+            tint = c.icon,
+            size = 34.dp,
+        )
+        BarIcon(
+            if (vertical) LucideIcons.ArrowUpDown else LucideIcons.ArrowLeftRight,
+            stringResource(R.string.split_swap),
+            onClick = { vm.swapSplitPanes() },
+            tint = c.icon,
+            size = 34.dp,
+        )
+        BarIcon(
+            LucideIcons.X,
+            stringResource(R.string.split_exit),
+            onClick = { vm.exitDoubleView() },
+            tint = c.icon,
+            size = 34.dp,
+        )
+    }
 }

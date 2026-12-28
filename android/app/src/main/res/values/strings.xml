@@ -2067,4 +2067,12 @@
     <string name="trash_expires">Recoverable until %1$s</string>
     <string name="trash_title_count">Recently Deleted (%1$d)</string>
     <string name="copy_choose_different_file">Choose a different file to save the copy.</string>
+    <string name="split_double_view">Double view</string>
+    <string name="split_exit">Exit double view</string>
+    <string name="split_side_by_side">Side by side</string>
+    <string name="split_top_bottom">Top / bottom</string>
+    <string name="split_swap">Swap panes</string>
+    <string name="split_open_here">Open in double view</string>
+    <string name="settings_auto_resume">Resume last PDF</string>
+    <string name="settings_auto_resume_body">Reopen your last PDF at the exact spot after a sudden exit or low-memory refresh.</string>
 </resources>

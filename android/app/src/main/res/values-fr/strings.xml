@@ -1873,4 +1873,12 @@
     <string name="trash_expires">Récupérable jusqu’au %1$s</string>
     <string name="trash_title_count">Suppressions récentes (%1$d)</string>
     <string name="copy_choose_different_file">Choisissez un autre fichier pour enregistrer la copie.</string>
+    <string name="split_double_view">Double vue</string>
+    <string name="split_exit">Quitter la double vue</string>
+    <string name="split_side_by_side">Côte à côte</string>
+    <string name="split_top_bottom">Haut / bas</string>
+    <string name="split_swap">Inverser les panneaux</string>
+    <string name="split_open_here">Ouvrir en double vue</string>
+    <string name="settings_auto_resume">Reprendre le dernier PDF</string>
+    <string name="settings_auto_resume_body">Rouvrir le dernier PDF à l’endroit exact après une fermeture soudaine ou un manque de mémoire.</string>
 </resources>

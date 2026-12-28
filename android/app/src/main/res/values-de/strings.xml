@@ -1992,4 +1992,12 @@
     <string name="trash_expires">Wiederherstellbar bis %1$s</string>
     <string name="trash_title_count">Kürzlich gelöscht (%1$d)</string>
     <string name="copy_choose_different_file">Wähle eine andere Datei, um die Kopie zu speichern.</string>
+    <string name="split_double_view">Doppelansicht</string>
+    <string name="split_exit">Doppelansicht beenden</string>
+    <string name="split_side_by_side">Nebeneinander</string>
+    <string name="split_top_bottom">Oben / unten</string>
+    <string name="split_swap">Bereiche tauschen</string>
+    <string name="split_open_here">In Doppelansicht öffnen</string>
+    <string name="settings_auto_resume">Letztes PDF fortsetzen</string>
+    <string name="settings_auto_resume_body">Zuletzt geöffnetes PDF nach unerwartetem Beenden genau an derselben Stelle wieder öffnen.</string>
 </resources>

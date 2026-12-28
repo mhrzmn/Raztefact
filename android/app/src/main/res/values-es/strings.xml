@@ -2001,4 +2001,12 @@
     <string name="trash_expires">Se puede recuperar hasta el %1$s</string>
     <string name="trash_title_count">Eliminados recientemente (%1$d)</string>
     <string name="copy_choose_different_file">Elige otro archivo para guardar la copia.</string>
+    <string name="split_double_view">Vista doble</string>
+    <string name="split_exit">Salir de vista doble</string>
+    <string name="split_side_by_side">Lado a lado</string>
+    <string name="split_top_bottom">Arriba / abajo</string>
+    <string name="split_swap">Intercambiar paneles</string>
+    <string name="split_open_here">Abrir en vista doble</string>
+    <string name="settings_auto_resume">Reanudar último PDF</string>
+    <string name="settings_auto_resume_body">Volver a abrir el último PDF en el punto exacto tras un cierre repentino o poca memoria.</string>
 </resources>

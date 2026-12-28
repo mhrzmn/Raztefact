@@ -1658,4 +1658,12 @@
     <string name="trash_expires">يمكن استعادته حتى %1$s</string>
     <string name="trash_title_count">المحذوفة مؤخرًا (%1$d)</string>
     <string name="copy_choose_different_file">اختر ملفًا آخر لحفظ النسخة.</string>
+    <string name="split_double_view">عرض مزدوج</string>
+    <string name="split_exit">إنهاء العرض المزدوج</string>
+    <string name="split_side_by_side">جنبًا إلى جنب</string>
+    <string name="split_top_bottom">أعلى / أسفل</string>
+    <string name="split_swap">تبديل اللوحين</string>
+    <string name="split_open_here">فتح في عرض مزدوج</string>
+    <string name="settings_auto_resume">استئناف آخر ملف PDF</string>
+    <string name="settings_auto_resume_body">إعادة فتح آخر ملف PDF في نفس الموضع بعد إغلاق مفاجئ أو انخفاض الذاكرة.</string>
 </resources>

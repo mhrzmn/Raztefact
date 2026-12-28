@@ -2038,4 +2038,12 @@
     <string name="copy_choose_different_file">Kopyayı kaydetmek için farklı bir dosya seçin.</string>
     <string name="toolbar_eraser_size">Silgi boyutu</string>
     <string name="toolbar_eraser_radius_pt">Yarıçap: %1$d pt</string>
+    <string name="split_double_view">Çift görünüm</string>
+    <string name="split_exit">Çift görünümden çık</string>
+    <string name="split_side_by_side">Yan yana</string>
+    <string name="split_top_bottom">Üst / alt</string>
+    <string name="split_swap">Panelleri değiştir</string>
+    <string name="split_open_here">Çift görünümde aç</string>
+    <string name="settings_auto_resume">Son PDF\'ye devam et</string>
+    <string name="settings_auto_resume_body">Ani kapanma veya düşük bellek yenilemesinden sonra son PDF\'yi tam kaldığınız yerde yeniden açın.</string>
 </resources>

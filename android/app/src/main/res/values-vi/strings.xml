@@ -1523,4 +1523,12 @@
     <string name="trash_expires">Có thể khôi phục đến %1$s</string>
     <string name="trash_title_count">Đã xóa gần đây (%1$d)</string>
     <string name="copy_choose_different_file">Chọn một tệp khác để lưu bản sao.</string>
+    <string name="split_double_view">Xem đôi</string>
+    <string name="split_exit">Thoát xem đôi</string>
+    <string name="split_side_by_side">Cạnh nhau</string>
+    <string name="split_top_bottom">Trên / dưới</string>
+    <string name="split_swap">Hoán đổi khung</string>
+    <string name="split_open_here">Mở ở chế độ xem đôi</string>
+    <string name="settings_auto_resume">Tiếp tục PDF gần nhất</string>
+    <string name="settings_auto_resume_body">Mở lại tệp PDF gần nhất đúng vị trí sau khi thoát đột ngột hoặc thiếu bộ nhớ.</string>
 </resources>

@@ -47,6 +47,7 @@ class PageImages(
     workers: Int = 2,
 ) {
     private val lock = Any()
+    private var budget = budgetBytes
     private val cache = LinkedHashMap<ImageKey, PageImage>(64, 0.75f, true)
     private val fallback = HashMap<Int, PageImage>()
     private var wanted: List<ImageRequest> = emptyList()
@@ -154,12 +155,18 @@ class PageImages(
         }
     }
 
+    /** Update the memory budget (for example, halving it per pane during Double View). */
+    fun setBudget(newBudgetBytes: Int) = synchronized(lock) {
+        budget = newBudgetBytes.coerceAtLeast(8 * 1024 * 1024)
+        evict()
+    }
+
     /** Drop least recently used images over budget, never the ones wanted now. */
     private fun evict() {
-        if (bytes <= budgetBytes) return
+        if (bytes <= budget) return
         val keep = wanted.mapTo(HashSet()) { it.key }
         val it = cache.entries.iterator()
-        while (bytes > budgetBytes && it.hasNext()) {
+        while (bytes > budget && it.hasNext()) {
             val e = it.next()
             if (e.key in keep) continue
             bytes -= e.value.bytes

@@ -104,6 +104,10 @@ open class MainActivity : ComponentActivity() {
         launchingPdfTabPicker = false
         vm.onFilesPicked(FilePickKind.PdfTab, listOfNotNull(uri))
     }
+    private val pickSplit = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        launchingPdfTabPicker = false
+        vm.onFilesPicked(FilePickKind.PdfSplit, listOfNotNull(uri))
+    }
 
     private fun requestPhoto(uri: Uri, note: Boolean) {
         if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -133,8 +137,11 @@ open class MainActivity : ComponentActivity() {
         pendingCameraUri = savedInstanceState?.getString("pendingCameraUri")?.let(Uri::parse)
         pendingNoteCamera = savedInstanceState?.getBoolean("pendingNoteCamera") == true
         com.chethan616.clearpdf.ui.utils.AppLocale.migrateLegacyLocale(this)
-        if (savedInstanceState == null || (this is WindowActivity && vm.document == null && vm.passwordRequest == null)) {
+        val openedIntent = if (savedInstanceState == null || (this is WindowActivity && vm.document == null && vm.passwordRequest == null)) {
             openFromIntent(intent)
+        } else false
+        if (savedInstanceState == null && this !is WindowActivity && !openedIntent) {
+            vm.restoreLastSessionIfNeeded()
         }
         collectRequests()
         if (savedInstanceState == null) vm.offerCrashReport(this)
@@ -176,6 +183,10 @@ open class MainActivity : ComponentActivity() {
                         FilePickKind.Insert -> pickOne.launch(arrayOf(DocumentTypes.PDF))
                         FilePickKind.PdfTab -> {
                             pickTab.launch(arrayOf(DocumentTypes.PDF))
+                            launchingPdfTabPicker = true
+                        }
+                        FilePickKind.PdfSplit -> {
+                            pickSplit.launch(arrayOf(DocumentTypes.PDF))
                             launchingPdfTabPicker = true
                         }
                         FilePickKind.Open -> pickOne.launch(DocumentTypes.PICKABLE)
@@ -278,7 +289,7 @@ open class MainActivity : ComponentActivity() {
     }
 
     /** A PDF another app opens with ClearPDF, or shares to it, opens in the viewer. */
-    private fun openFromIntent(intent: Intent?) {
+    private fun openFromIntent(intent: Intent?): Boolean {
         val uri: Uri? = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -288,20 +299,30 @@ open class MainActivity : ComponentActivity() {
         // from Quick Preview: its own copy when Android didn't pass the original on
         val local = intent?.getStringExtra(EXTRA_LOCAL_COPY)?.let(::File)?.takeIf { it.isFile && it.canonicalPath.startsWith(filesDir.canonicalPath) }
         val fromPreview = intent?.getBooleanExtra(EXTRA_FROM_PREVIEW, false) == true
-        intent?.getStringExtra(com.chethan616.clearpdf.widget.EXTRA_OPEN_NOTE)?.let(vm::openNoteFromWidget)
-        intent?.getStringExtra(com.chethan616.clearpdf.widget.EXTRA_OPEN_RECENT)?.let { vm.openForReading(Uri.parse(it)) }
+        var handled = false
+        intent?.getStringExtra(com.chethan616.clearpdf.widget.EXTRA_OPEN_NOTE)?.let {
+            vm.openNoteFromWidget(it)
+            handled = true
+        }
+        intent?.getStringExtra(com.chethan616.clearpdf.widget.EXTRA_OPEN_RECENT)?.let {
+            vm.openForReading(Uri.parse(it))
+            handled = true
+        }
         if (intent?.getBooleanExtra(com.chethan616.clearpdf.widget.EXTRA_OPEN_FILES, false) == true) {
             vm.filesShowRecent = true
             vm.homeTab = com.chethan616.clearpdf.ui.home.HomeTab.Files
+            handled = true
         }
         if (intent?.getBooleanExtra(com.chethan616.clearpdf.widget.EXTRA_OPEN_STARRED, false) == true) {
             vm.filesShowStarred = true
             vm.homeTab = com.chethan616.clearpdf.ui.home.HomeTab.Files
+            handled = true
         }
-        val source = uri ?: local?.let(Uri::fromFile) ?: return
+        val source = uri ?: local?.let(Uri::fromFile) ?: return handled
         val previewCopy = local.takeIf { uri != null }
         if (this is WindowActivity) vm.openDocumentWindow(source, previewCopy, fromPreview)
         else vm.openForReading(source, fromOtherApp = true, copy = previewCopy, fromPreview = fromPreview)
+        return true
     }
 
     @Suppress("DEPRECATION")
