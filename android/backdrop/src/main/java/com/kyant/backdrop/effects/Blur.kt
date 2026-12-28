@@ -19,10 +19,11 @@ fun BackdropEffectScope.blur(
 ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
     if (radius <= 0f) return
+    val clampedRadius = radius.coerceAtMost(32f)
 
     if (edgeTreatment != TileMode.Clamp || renderEffect != null) {
-        if (radius > padding) {
-            padding = radius
+        if (clampedRadius > padding) {
+            padding = clampedRadius
         }
     }
 
@@ -30,15 +31,15 @@ fun BackdropEffectScope.blur(
     renderEffect =
         if (currentEffect != null) {
             RenderEffect.createBlurEffect(
-                radius,
-                radius,
+                clampedRadius,
+                clampedRadius,
                 currentEffect,
                 edgeTreatment.toAndroidTileMode()
             )
         } else {
             RenderEffect.createBlurEffect(
-                radius,
-                radius,
+                clampedRadius,
+                clampedRadius,
                 edgeTreatment.toAndroidTileMode()
             )
         }

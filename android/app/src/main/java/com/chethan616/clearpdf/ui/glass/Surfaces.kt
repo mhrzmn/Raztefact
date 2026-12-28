@@ -46,12 +46,26 @@ import com.kyant.backdrop.drawBackdrop
 val solidGlass: Boolean
     @Composable get() = clear.clean || GlassSettings.reduceTransparency
 
+/** Fast, zero-shader frosted surface used by [GlassStyle.Lite]: crisp fill + specular rim border. */
+@Composable
+internal fun Modifier.liteGlassSurface(shape: Shape, wash: Color = Color.Unspecified, dim: Color = Color.Unspecified): Modifier {
+    val c = clear
+    val rimTop = Color.White.copy(alpha = if (c.dark) 0.22f else 0.78f)
+    val rimBottom = Color.White.copy(alpha = if (c.dark) 0.05f else 0.28f)
+    val base = if (c.dark) c.frost.copy(alpha = 0.88f) else c.frost.copy(alpha = 0.86f)
+    return clip(shape)
+        .background(base, shape)
+        .then(if (wash.isSpecified && wash != c.glass && wash != c.frost) Modifier.background(wash.copy(alpha = (wash.alpha * 0.45f).coerceIn(0f, 0.45f)), shape) else Modifier)
+        .then(if (dim.isSpecified) Modifier.background(dim.copy(alpha = (dim.alpha * 0.25f).coerceIn(0f, 0.25f)), shape) else Modifier)
+        .border(1.dp, Brush.verticalGradient(listOf(rimTop, rimBottom)), shape)
+}
+
 /** A quiet, theme-tinted backdrop for controls that float over Clean mode content. */
 @Composable
 internal fun Modifier.cleanFloatingSurface(shape: Shape, strongestAtTop: Boolean = false): Modifier {
     val panel = clear.solidPanel
     // (Reduce transparency is a Liquid Glass setting: Clean's floating bars keep their own frost)
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || GlassSettings.style.isLite) {
         return clip(shape).background(panel)
     }
     val mask = remember(strongestAtTop) {
@@ -98,9 +112,10 @@ fun Modifier.glass(
     assist: GlassLuminance? = null,
 ): Modifier {
     if (solidGlass) return clip(shape).background(clear.solidPanel)
+    val style = styleOverride ?: GlassSettings.style
+    if (style.isLite && !GlassSettings.adaptive) return liteGlassSurface(shape, wash, dim)
     val clearDark = clear.dark
     val backdrop = LocalBackdrop.current
-    val style = styleOverride ?: GlassSettings.style
     // adaptive: the glass answers what is behind it instead of wearing the theme's wash
     if (luminance != null) return drawBackdrop(
         backdrop = backdrop,
@@ -194,6 +209,11 @@ fun GlassCard(
     assist: GlassLuminance? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val effectiveStyle = styleOverride ?: GlassSettings.style
+    if (solidGlass || (effectiveStyle.isLite && !GlassSettings.adaptive)) {
+        Column(modifier.glass(shape, wash, blur, styleOverride = styleOverride, luminance = luminance, assist = assist), content = content)
+        return
+    }
     val below = LocalBackdrop.current
     val layer = rememberLayerBackdrop()
     val combined = rememberCombinedBackdrop(below, layer)
@@ -236,7 +256,7 @@ fun GlassHost(
  */
 @Composable
 fun Modifier.wash(shape: Shape = RoundedRectangle(28.dp), tint: Color = clear.glass): Modifier =
-    glass(shape, wash = tint, blur = 20.dp, lensHeight = 14.dp, lensAmount = 20.dp, dim = glassDim(heavy = true)).clip(shape)
+    glass(shape, wash = tint, blur = 12.dp, lensHeight = 10.dp, lensAmount = 14.dp, dim = glassDim(heavy = true)).clip(shape)
 
 /**
  * The old flat wash: the glass's tint and its lit rim, without the backdrop pass. Only for a grid of

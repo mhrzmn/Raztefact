@@ -236,7 +236,7 @@ fun GlassBars(visible: Boolean, fromTop: Boolean, content: @Composable () -> Uni
     val shown by remember(visible) { androidx.compose.runtime.derivedStateOf { visible || p.value > 0.002f } }
     if (!shown) return
     Box(
-        // Move the touch targets along with the toolbar during the transition.
+        // Move the touch targets along with the toolbar during the transition (required by ReaderBarTouchTest).
         Modifier.graphicsLayer {
             val v = p.value
             val away = (1f - v).coerceAtLeast(0f)

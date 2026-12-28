@@ -66,6 +66,7 @@ class ScreenInkSampler internal constructor() {
         view.viewTreeObserver.addOnDrawListener(listener)
         val handler = Handler(Looper.getMainLooper())
         var bitmap: Bitmap? = null
+        var pxBuffer: IntArray? = null
         try {
             while (true) {
                 if (users == 0) {
@@ -86,7 +87,8 @@ class ScreenInkSampler internal constructor() {
                         } == PixelCopy.SUCCESS
                     }.getOrDefault(false)
                     if (ok) {
-                        val px = IntArray(bw * bh)
+                        val size = bw * bh
+                        val px = pxBuffer?.takeIf { it.size == size } ?: IntArray(size).also { pxBuffer = it }
                         target.getPixels(px, 0, bw, 0, 0, bw, bh)
                         frame = InkFrame(px, bw, bh, bw / w.toFloat(), bh / h.toFloat())
                     }
@@ -100,8 +102,8 @@ class ScreenInkSampler internal constructor() {
     }
 
     private companion object {
-        const val SCALE_DOWN = 6
-        const val SAMPLE_INTERVAL_MS = 140L
+        const val SCALE_DOWN = 12
+        const val SAMPLE_INTERVAL_MS = 450L
     }
 }
 
@@ -322,9 +324,13 @@ fun rememberAdaptiveInk(fallback: Color): InkProbe {
                     lum < 0.58f -> false
                     else -> onLight
                 }
-                onPage = if (onPage) lum > 0.86f else lum > 0.92f
-                val spread = frame.cornerSpread(b, inset)
-                onPrint = if (onPrint) lum > 0.5f && spread > 0.1f else lum > 0.55f && spread > 0.14f
+                onPage = if (GlassSettings.adaptive) { if (onPage) lum > 0.86f else lum > 0.92f } else false
+                if (GlassSettings.adaptive) {
+                    val spread = frame.cornerSpread(b, inset)
+                    onPrint = if (onPrint) lum > 0.5f && spread > 0.1f else lum > 0.55f && spread > 0.14f
+                } else {
+                    onPrint = false
+                }
                 measured = true
             }
         }

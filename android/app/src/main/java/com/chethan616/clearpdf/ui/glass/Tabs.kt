@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
@@ -125,6 +126,7 @@ fun GlassTabs(
         return
     }
     val backdrop = LocalBackdrop.current
+    val style = GlassSettings.style
     val haptics = LocalHaptics.current
     val count = tabs.size
     val container = c.glass
@@ -132,6 +134,85 @@ fun GlassTabs(
     val dim = glassDim()
     val inner = (height - 8.dp).coerceAtLeast(0.dp)
     val accent by animateColorAsState(tabs.getOrNull(selected)?.accent ?: c.ink, GlassMotion.settle(), label = "tabAccent")
+    if (style.isLite && !GlassSettings.adaptive) {
+        val rim = Color.White.copy(alpha = if (c.dark) 0.22f else 0.78f)
+        BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+            val density = LocalDensity.current
+            val tabWidth = with(density) { (constraints.maxWidth.toFloat() - 8f.dp.toPx()) / count }
+            val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+            val scope = rememberCoroutineScope()
+            var current by remember { mutableIntStateOf(selected) }
+            val select by rememberUpdatedState(onSelect)
+            val selectedNow by rememberUpdatedState(selected)
+            val drag = remember(scope, count) {
+                DampedDragAnimation(
+                    scope, selected.toFloat(), 0f..(count - 1).toFloat(), 0.001f, 1f, 1.06f,
+                    onDragStarted = {},
+                    onDragStopped = {
+                        val target = targetValue.fastRoundToInt().fastCoerceIn(0, count - 1)
+                        current = target
+                        animateToValue(target.toFloat())
+                    },
+                    onDrag = { _, d ->
+                        updateValue((targetValue + d.x / tabWidth * if (isLtr) 1f else -1f).fastCoerceIn(0f, (count - 1).toFloat()))
+                    },
+                )
+            }
+            LaunchedEffect(selected) { current = selected }
+            LaunchedEffect(drag) {
+                snapshotFlow { current }.collectLatest { i ->
+                    if (drag.targetValue.fastRoundToInt() != i) drag.animateToValue(i.toFloat())
+                    if (i != selectedNow) {
+                        haptics?.play(Feel.Tick)
+                        select(i)
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(height)
+                    .clip(Capsule)
+                    .background(c.frost.copy(alpha = 0.80f), Capsule)
+                    .border(1.dp, rim, Capsule)
+                    .padding(4.dp)
+                    .then(drag.modifier),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    Modifier
+                        .graphicsLayer {
+                            translationX = if (isLtr) drag.value * tabWidth else size.width - (drag.value + 1f) * tabWidth
+                            scaleX = drag.scaleX
+                            scaleY = drag.scaleY
+                        }
+                        .height(inner)
+                        .fillMaxWidth(1f / count)
+                        .clip(Capsule)
+                        .background(SelectedPill, Capsule)
+                        .background(accent.copy(alpha = if (c.dark) 0.12f else 0.24f), Capsule),
+                )
+                Row(Modifier.fillMaxWidth().fillMaxHeight().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                    tabs.forEachIndexed { i, t ->
+                        val active = i == current
+                        val ink = if (active) InkOnLight else c.ink
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { current = i }
+                                .semantics { this.selected = active; contentDescription = t.label; role = Role.Tab },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            if (t.icon != null) Icon(t.icon, null, tint = if (active) accent else ink, modifier = Modifier.size(if (t.label.isEmpty()) 24.dp else 22.dp))
+                            if (t.icon != null && t.label.isNotEmpty()) Spacer(Modifier.height(3.dp))
+                            if (t.label.isNotEmpty()) Text(t.label, Modifier.padding(horizontal = 8.dp), style = textStyle.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = labelLines, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     val tabsLayer = rememberLayerBackdrop()
     val select by rememberUpdatedState(onSelect)
     val selectedNow by rememberUpdatedState(selected)
@@ -252,9 +333,11 @@ fun GlassTabs(
                     effects = {
                         val p = drag.pressProgress
                         val style = GlassSettings.style
-                        vibrancy()
-                        blur(8f.dp.toPx() * style.blur)
-                        lens(24f.dp.toPx() * p * style.refractionHeight, 24f.dp.toPx() * p * style.refractionAmount)
+                        if (p > 0f) {
+                            vibrancy()
+                            blur(8f.dp.toPx() * style.blur)
+                            lens(24f.dp.toPx() * p * style.refractionHeight, 24f.dp.toPx() * p * style.refractionAmount)
+                        }
                     },
                     highlight = { Highlight.Default.copy(alpha = drag.pressProgress * GlassSettings.style.highlight.coerceIn(0f, 1f)) },
                     // the chosen pill: near-solid white with a breath of the tab's candy
@@ -285,7 +368,7 @@ fun GlassTabs(
                     effects = {
                         val p = drag.pressProgress
                         val style = GlassSettings.style
-                        lens(10f.dp.toPx() * p * style.refractionHeight, 14f.dp.toPx() * p * style.refractionAmount, chromaticAberration = true)
+                        lens(10f.dp.toPx() * p * style.refractionHeight, 14f.dp.toPx() * p * style.refractionAmount, chromaticAberration = style.chromaticAberration)
                     },
                     highlight = { Highlight.Default.copy(alpha = drag.pressProgress * GlassSettings.style.highlight.coerceIn(0f, 1f)) },
                     shadow = null,

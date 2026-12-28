@@ -356,7 +356,7 @@ internal fun LiquidMorphSurface(
             return Geo(menu, radius, k, circleR, motion)
         }
 
-        val luminance = rememberGlassLuminance(enabled = true, once = true)
+        val luminance = rememberGlassLuminance(enabled = GlassSettings.adaptive, once = true)
         // Adaptive luminance on: at the button's end the glass is the button's own adaptive glass (its
         // reading of what is around it, its frost, colour and milk or smoke), so neither the opening nor
         // the landing ever shows a moment of plain glass where the adaptive button was
@@ -426,7 +426,8 @@ internal fun LiquidMorphSurface(
                         // at the user's tint, and thicker over a page of print (that part not the preset's
                         // to thin: it is what keeps the rows from ghost text behind them)
                         val busyAlpha = (adaptiveWash(lum, luminance?.busy ?: 0f).alpha - adaptiveWash(lum).alpha).coerceAtLeast(0f)
-                        val menuWash = adaptiveWash(lum).glassTint(style).let { it.copy(alpha = (it.alpha + busyAlpha).coerceAtMost(0.75f)) }
+                        val baseMenuWash = if (luminance != null) adaptiveWash(lum) else if (dark) Color(0xE8161932) else Color(0xECF7F9FD)
+                        val menuWash = baseMenuWash.glassTint(style).let { it.copy(alpha = (it.alpha + busyAlpha).coerceAtMost(0.88f)) }
                         val plain = menuWash.let { it.copy(alpha = it.alpha * w) }
                         val wash = when {
                             // a solid button: fully its own colour for the whole last half of the fold, so the
@@ -578,8 +579,10 @@ private fun com.kyant.backdrop.BackdropEffectScope.morphEffects(style: GlassStyl
         saturation = style.saturation,
     )
     val buttonBlur = 2f * dp * style.blur * (if (b == null) 1f else if (b > 0f) lerp(1f, 1.5f, b) else lerp(1f, 0.6f, -b))
-    val menuBlur = 16f * dp * style.blur * (if (l > 0f) lerp(1f, 1.35f, l) else lerp(1f, 0.75f, -l)) + 18f * dp * k
-    // A steady frost: it used to rise with the jelly's swing, and over a page of print the words
-    // behind pulsed sharp and blurred as the menu settled (#158). The shape still swings.
-    blur(lerp(buttonBlur, menuBlur, o))
+    val menuBlur = 12f * dp * style.blur * (if (l > 0f) lerp(1f, 1.25f, l) else lerp(1f, 0.75f, -l)) + 14f * dp * k
+    // Quantize blur radius so Android doesn't allocate a brand-new Gaussian kernel on every animation frame.
+    val rawBlur = lerp(buttonBlur, menuBlur, o)
+    val step = 4f * dp
+    val quantizedBlur = (Math.round(rawBlur / step) * step).coerceAtMost(32f)
+    if (quantizedBlur > 0.5f) blur(quantizedBlur)
 }

@@ -113,6 +113,19 @@ class PageImages(
         fallback.values.retainAll { it.key in keep }
     }
 
+    /** Drop cached pages and tiles outside [keepPages] while keeping visible pages intact. */
+    fun trimToPages(keepPages: IntRange) = synchronized(lock) {
+        val it = cache.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.key.page !in keepPages) {
+                bytes -= e.value.bytes
+                it.remove()
+            }
+        }
+        fallback.entries.retainAll { it.key in keepPages }
+    }
+
     private fun next(): ImageRequest? = synchronized(lock) {
         val r = wanted.firstOrNull { it.key !in cache && it.key !in inFlight && it.key !in failed } ?: return null
         inFlight.add(r.key)

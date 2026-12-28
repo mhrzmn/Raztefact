@@ -648,7 +648,7 @@ fun GlassToast(text: String, action: String?, onAction: () -> Unit, modifier: Mo
     val c = clear
     val appear = remember { Animatable(0f) }
     LaunchedEffect(Unit) { appear.animateTo(1f, GlassMotion.morph()) }
-    val luminance = rememberGlassLuminance(enabled = true)
+    val luminance = rememberGlassLuminance(enabled = GlassSettings.adaptive)
     val ink = adaptiveInk(luminance, c.ink)
     Row(
         modifier

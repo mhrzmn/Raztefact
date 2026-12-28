@@ -157,8 +157,10 @@ open class MainActivity : ComponentActivity() {
                 onPickSignatureImage = { launchSafely { pickSignature.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } },
             )
         }
-        // the glass shaders compile one per idle moment, so the first glass on screen doesn't pay for it
-        if (savedInstanceState == null) android.os.Looper.myQueue().addIdleHandler { com.kyant.backdrop.GlassShaderWarmup.next() }
+        // Compile glass shaders ahead of time only when a shader-based glass style is active.
+        if (savedInstanceState == null && !GlassSettings.style.isLite) {
+            android.os.Looper.myQueue().addIdleHandler { com.kyant.backdrop.GlassShaderWarmup.next() }
+        }
     }
 
     /** The view model's requests that need the activity: other apps, pickers, the camera, printing. */
@@ -281,6 +283,11 @@ open class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         vm.onAppStopped()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        vm.onTrimMemory(level)
     }
 
     override fun onNewIntent(intent: Intent) {

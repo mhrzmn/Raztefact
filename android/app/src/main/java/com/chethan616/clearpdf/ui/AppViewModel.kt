@@ -170,6 +170,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         parked.remove(doc)
         secondaryDocument?.let { old -> if (old !== doc) park(old) }
         secondaryDocument = doc
+        primary.controller.barsVisible = true
         syncImageBudgets()
         persistSessionSnapshot()
     }
@@ -264,13 +265,36 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     val messages = Channel<Message>(Channel.BUFFERED)
 
-    /** How many bytes of page images to keep: an eighth of the app's heap, between 32 and 192 MB. */
+    /** How many bytes of page images to keep: tighter on <= 4.5 GB low-RAM tablets to avoid kills and GC stalls. */
     private val imageBudget: Int = run {
         val am = app.getSystemService(ActivityManager::class.java)
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val lowMem = am?.isLowRamDevice == true || (memInfo.totalMem in 1L..(4_800L * 1024L * 1024L))
         val heapMb = (am?.largeMemoryClass ?: 256).coerceAtLeast(64)
-        // a phone Android counts as low on memory keeps half as many page pictures (#210)
-        val share = if (am?.isLowRamDevice == true) 8 else 4
-        (heapMb / share).coerceIn(24, 192) * 1024 * 1024
+        val share = if (lowMem) 8 else 4
+        val capMb = if (lowMem) 64 else 192
+        (heapMb / share).coerceIn(24, capMb) * 1024 * 1024
+    }
+
+    /** Release offscreen page bitmaps and persist reading state when Android signals memory pressure. */
+    fun onTrimMemory(level: Int) {
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        val docs = listOfNotNull(document, secondaryDocument)
+        if (docs.isNotEmpty()) {
+            persistSessionSnapshot(sync = true)
+            val places = docs.mapNotNull(::captureReadingPlace)
+            viewModelScope.launch(Dispatchers.IO) { places.forEach { writeReadingPlace(it) } }
+        }
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            docs.forEach { it.images.trim(emptySet()) }
+        } else {
+            docs.forEach { d ->
+                val v = d.viewer
+                if (v.viewW > 0f) d.images.trimToPages(v.visiblePages())
+                else d.images.trim(emptySet())
+            }
+        }
     }
 
     /** Offers last time's crash report once, to share (it never leaves the phone otherwise). */
@@ -602,6 +626,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             if (asSplit && document != null && !document!!.isOffice) {
                 secondaryDocument?.let(::park)
                 secondaryDocument = doc
+                document?.controller?.barsVisible = true
             } else {
                 document?.let { previous ->
                     if (asTab && !previous.isOffice) park(previous)

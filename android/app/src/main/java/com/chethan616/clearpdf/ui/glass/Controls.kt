@@ -1,6 +1,7 @@
 package com.chethan616.clearpdf.ui.glass
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,8 +60,18 @@ import kotlinx.coroutines.flow.collectLatest
 /** The thumb both controls share: an opaque white capsule at rest, a refracting lens while held. */
 @Composable
 private fun Modifier.thumb(drag: DampedDragAnimation, track: com.kyant.backdrop.backdrops.LayerBackdrop, lensHeight: Float, lensAmount: Float, trackScale: Float): Modifier {
-    val backdrop = LocalBackdrop.current
     val style = GlassSettings.style
+    if (solidGlass || style.isLite) {
+        return graphicsLayer {
+            scaleX = drag.scaleX
+            scaleY = drag.scaleY
+            shadowElevation = 2.dp.toPx()
+            shape = Capsule
+            clip = true
+        }.background(Color.White, Capsule)
+            .border(0.5.dp, Color.Black.copy(alpha = 0.08f), Capsule)
+    }
+    val backdrop = LocalBackdrop.current
     return drawBackdrop(
         backdrop = rememberCombinedBackdrop(
             backdrop,

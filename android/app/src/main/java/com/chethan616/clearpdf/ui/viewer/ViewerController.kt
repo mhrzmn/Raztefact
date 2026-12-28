@@ -108,19 +108,18 @@ class ViewerController {
 
     /**
      * The reader scrolled by [dy] dp (finger direction: negative moves the text up). The bars slip
-     * away on a steady scroll down and come back on a scroll up, and stay while the page is at its top.
+     * away on a steady scroll down, and only come back when the reader taps the screen (never on scroll up).
      */
     fun onUserScroll(dy: Float, atTop: Boolean) {
         if (barsLocked) return
         if (atTop) {
-            barsVisible = true
             scrollTravel = 0f
             return
         }
         // a change of direction starts the count again
         if (dy * scrollTravel < 0f) scrollTravel = 0f
         scrollTravel += dy
-        if (scrollTravel < -HIDE_TRAVEL_DP) barsVisible = false else if (scrollTravel > SHOW_TRAVEL_DP) barsVisible = true
+        if (scrollTravel < -HIDE_TRAVEL_DP) barsVisible = false
     }
 
     /** Switch to [t]; tapping the active tool again goes back to plain viewing. */

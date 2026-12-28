@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.imePadding
 import com.chethan616.clearpdf.ui.LucideIcons
 import com.chethan616.clearpdf.ui.BarIcon
@@ -160,8 +161,10 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     val bottomPx = with(density) { if (ctl.tool == ViewerTool.None) QuickBarHeight.toPx() + quickExtraPx else BottomBarHeight.toPx() }
     val secondDoc = vm.secondaryDocument?.takeIf { it !== doc && !doc.isOffice }
     val splitVertical = vm.splitVertical
+    val secondaryBarPx = with(density) { SecondaryPaneBarHeight.toPx() }
     // keyed on the document too: one opened over another (Create, Combine) has a fresh page view
-    LaunchedEffect(doc, secondDoc, splitVertical, statusPx, navPx, ctl.tool, vm.readingMode, bottomPx, vm.barsOverPage) {
+    // Keep both panes' padding fixed across barsVisible toggles so PDFs never jump or resize.
+    LaunchedEffect(doc, secondDoc, splitVertical, statusPx, navPx, ctl.tool, vm.readingMode, bottomPx, vm.barsOverPage, secondaryBarPx) {
         // Keep the page viewport fixed while Find replaces the top bar. Releasing the bottom-bar
         // space here shifts every page at the same time as the search pill animates.
         val bottomShown = !vm.readingMode
@@ -172,7 +175,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
             secondDoc.viewer.setPadding(top = 0f, bottom = fullBottomPad)
         } else {
             doc.viewer.setPadding(top = topPad, bottom = fullBottomPad)
-            secondDoc?.viewer?.setPadding(top = 0f, bottom = fullBottomPad)
+            secondDoc?.viewer?.setPadding(top = if (vm.barsOverPage) 0f else topPad + secondaryBarPx, bottom = fullBottomPad)
         }
     }
 
@@ -190,9 +193,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
 
     // Continuously persist exact reading position so sudden low-RAM exits still resume here.
     LaunchedEffect(doc) {
-        snapshotFlow {
-            Triple(doc.viewer.scrollX, doc.viewer.scrollY, doc.viewer.zoom) to (doc.viewer.currentPage to doc.readingMode)
-        }.collectLatest {
+        snapshotFlow { scrollFingerprint(doc.viewer, doc.readingMode) }.collectLatest {
             delay(900)
             if (doc.pendingPage == null) vm.saveReadingPlace(doc)
         }
@@ -212,9 +213,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     }
     LaunchedEffect(secondDoc) {
         if (secondDoc == null) return@LaunchedEffect
-        snapshotFlow {
-            Triple(secondDoc.viewer.scrollX, secondDoc.viewer.scrollY, secondDoc.viewer.zoom) to (secondDoc.viewer.currentPage to secondDoc.readingMode)
-        }.collectLatest {
+        snapshotFlow { scrollFingerprint(secondDoc.viewer, secondDoc.readingMode) }.collectLatest {
             delay(900)
             if (secondDoc.pendingPage == null) vm.saveReadingPlace(secondDoc)
         }
@@ -222,7 +221,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
 
     // Opening the document, scrolling and zooming show the scrubber and page pill for a while.
     LaunchedEffect(doc) {
-        snapshotFlow { Triple(doc.viewer.scrollX, doc.viewer.scrollY, doc.viewer.zoom) }.collect {
+        snapshotFlow { scrollFingerprint(doc.viewer, false) }.collect {
             ctl.lastMoved = SystemClock.uptimeMillis()
         }
     }
@@ -362,7 +361,8 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                     second = secondDoc,
                     vertical = splitVertical,
                     ratio = vm.splitRatio,
-                    topInsetDp = if (ctl.barsVisible) with(density) { (statusPx + topPx).toDp() } else with(density) { statusPx.toDp() },
+                    topBarInsetDp = with(density) { (statusPx + topPx).toDp() },
+                    barsVisible = ctl.barsVisible,
                     look = canvasLook,
                     primary = primaryCanvas,
                     onTapSecondary = { ctl.toggleBars() },
@@ -884,21 +884,35 @@ private fun SelectionLens(pages: com.kyant.backdrop.Backdrop, at: Offset) {
     )
 }
 
-/** Two independent PDF panes with a draggable divider and a compact header on the second pane. */
+private val SecondaryPaneBarHeight = 42.dp
+
+/** Allocation-free fingerprint of viewer scroll, zoom, page, and reading mode. */
+private fun scrollFingerprint(v: ViewerState, readingMode: Boolean): Long {
+    var h = v.scrollX.toBits().toLong()
+    h = h * 31L + v.scrollY.toBits().toLong()
+    h = h * 31L + v.zoom.toBits().toLong()
+    h = h * 31L + v.currentPage.toLong()
+    return if (readingMode) h.inv() else h
+}
+
+/** Two independent PDF panes with a draggable divider and a header on the second pane. */
 @Composable
 private fun DoubleViewLayout(
     vm: AppViewModel,
     second: OpenDocument,
     vertical: Boolean,
     ratio: Float,
-    topInsetDp: androidx.compose.ui.unit.Dp,
+    topBarInsetDp: androidx.compose.ui.unit.Dp,
+    barsVisible: Boolean,
     look: CanvasLook,
     primary: @Composable () -> Unit,
     onTapSecondary: () -> Unit,
 ) {
     val c = pdfColors
     val density = LocalDensity.current
-    val dividerThickness = 14.dp
+    val dividerThickness = if (vertical) 12.dp else 10.dp
+    val dividerBg = if (c.dark) Color(0xFF1A1C35) else Color(0xFFE4E8F0)
+    val hairline = c.textSecondary.copy(alpha = 0.25f)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val totalPx = with(density) { (if (vertical) maxHeight else maxWidth).toPx() }.coerceAtLeast(1f)
         val divider: @Composable () -> Unit = {
@@ -909,7 +923,7 @@ private fun DoubleViewLayout(
             }
             Box(
                 handleModifier
-                    .background(c.surface.copy(alpha = 0.92f))
+                    .background(dividerBg)
                     .pointerInput(vertical, totalPx) {
                         detectDragGestures(
                             onDragEnd = { vm.updateSplitRatio(vm.splitRatio, persist = true) },
@@ -924,40 +938,48 @@ private fun DoubleViewLayout(
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    (if (vertical) Modifier.width(38.dp).height(4.dp) else Modifier.width(4.dp).height(38.dp))
+                    (if (vertical) Modifier.fillMaxWidth().height(1.dp) else Modifier.fillMaxHeight().width(1.dp))
+                        .background(hairline),
+                )
+                Box(
+                    (if (vertical) Modifier.width(36.dp).height(4.dp) else Modifier.width(4.dp).height(36.dp))
                         .clip(Capsule)
-                        .background(c.textSecondary.copy(alpha = 0.55f)),
+                        .background(c.textSecondary.copy(alpha = 0.65f)),
                 )
             }
         }
-        val secondaryPane: @Composable () -> Unit = {
-            Column(Modifier.fillMaxSize()) {
-                if (!vertical) Spacer(Modifier.height(topInsetDp))
-                SecondaryPaneBar(vm = vm, doc = second, vertical = vertical)
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    PageCanvas(
-                        state = second.viewer,
-                        images = second.images,
-                        generation = second.info.generation.toLong(),
-                        look = look,
-                        gap = with(density) { (if (c.dark) 3f else 4f).toDp() },
-                        gesturesEnabled = true,
-                        onTap = { _, _ -> onTapSecondary() },
-                    )
-                }
-            }
+        val secondaryCanvas: @Composable () -> Unit = {
+            PageCanvas(
+                state = second.viewer,
+                images = second.images,
+                generation = second.info.generation.toLong(),
+                look = look,
+                gap = with(density) { (if (c.dark) 3f else 4f).toDp() },
+                gesturesEnabled = true,
+                onTap = { _, _ -> onTapSecondary() },
+            )
         }
         if (vertical) {
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(ratio).fillMaxWidth()) { primary() }
+                Box(Modifier.weight(ratio).fillMaxWidth().clipToBounds()) { primary() }
                 divider()
-                Box(Modifier.weight(1f - ratio).fillMaxWidth()) { secondaryPane() }
+                Column(Modifier.weight(1f - ratio).fillMaxWidth().clipToBounds()) {
+                    SecondaryPaneBar(vm = vm, doc = second, vertical = true)
+                    Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) { secondaryCanvas() }
+                }
             }
         } else {
             Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(ratio).fillMaxHeight()) { primary() }
+                Box(Modifier.weight(ratio).fillMaxHeight().clipToBounds()) { primary() }
                 divider()
-                Box(Modifier.weight(1f - ratio).fillMaxHeight()) { secondaryPane() }
+                Box(Modifier.weight(1f - ratio).fillMaxHeight().clipToBounds()) {
+                    secondaryCanvas()
+                    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = topBarInsetDp)) {
+                        GlassBars(barsVisible, fromTop = true) {
+                            SecondaryPaneBar(vm = vm, doc = second, vertical = false)
+                        }
+                    }
+                }
             }
         }
     }
@@ -970,9 +992,10 @@ private fun SecondaryPaneBar(vm: AppViewModel, doc: OpenDocument, vertical: Bool
     Row(
         Modifier
             .fillMaxWidth()
-            .background(c.surface.copy(alpha = 0.94f))
-            .border(0.5.dp, c.textSecondary.copy(alpha = 0.2f), RoundedRectangle(0.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .height(SecondaryPaneBarHeight)
+            .background(c.surface.copy(alpha = 0.96f))
+            .border(0.5.dp, c.textSecondary.copy(alpha = 0.22f), RoundedRectangle(0.dp))
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {

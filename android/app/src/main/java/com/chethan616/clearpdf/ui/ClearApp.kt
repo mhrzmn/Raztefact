@@ -342,7 +342,9 @@ private fun Viewer(vm: AppViewModel, doc: OpenDocument) {
                 if (fullWidth) WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal) else WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
             ).then(if (fullWidth) Modifier else Modifier.background(pdfColors.surface)),
         ) {
-            com.chethan616.clearpdf.ui.glass.ProvideScreenInk {
+            com.chethan616.clearpdf.ui.glass.ProvideScreenInk(
+                enabled = !com.chethan616.clearpdf.ui.glass.GlassSettings.style.isLite || com.chethan616.clearpdf.ui.glass.GlassSettings.adaptive,
+            ) {
                 // a workbook is a grid of its own, not pages
                 if (doc.isSheets) com.chethan616.clearpdf.ui.sheets.SheetViewer(vm, doc) else ViewerScreen(vm, doc)
             }

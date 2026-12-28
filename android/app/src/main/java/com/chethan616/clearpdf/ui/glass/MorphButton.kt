@@ -3,6 +3,8 @@ package com.chethan616.clearpdf.ui.glass
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -149,9 +151,8 @@ fun MorphButtonSurface(
     }
     val glyph: @Composable () -> Unit = icon ?: MorphAnchors.glyphAt(anchor) ?: {}
     val maxHeight = menuMaxHeight(maxHeight)
-    // Android 13+: the liquid version (the glass shaders it needs); before that the plain expansion
-    // (glass drawn solid, Clean or Reduce transparency: the plain expansion, whose glass is then solid)
-    if (!solidGlass && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+    // Android 13+ with shaders enabled: the liquid version; Lite, Clean, Reduce transparency, or pre-13: plain expansion
+    if (!solidGlass && !GlassSettings.style.isLite && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
         LiquidMorphSurface(anchor, open, onDismiss, gone, menuWidth, maxHeight, glyph, ghost, body)
     } else {
         RectMorphSurface(anchor, open, onDismiss, gone, menuWidth, maxHeight, glyph, ghost, body)
@@ -236,6 +237,94 @@ private fun RectMorphSurface(
         val bars = WindowInsets.systemBars
         val view = LocalView.current
         val density = LocalDensity.current
+        val lite = solidGlass || GlassSettings.style.isLite
+        if (lite && !GlassSettings.adaptive) {
+            val appear = remember { Animatable(0f) }
+            var chosenAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+            val resized = windowResized()
+            LaunchedEffect(resized) {
+                if (resized) {
+                    appear.snapTo(0f)
+                    onDismiss()
+                }
+            }
+            LaunchedEffect(shut) {
+                if (!shut) {
+                    appear.animateTo(1f, GlassMotion.unfold())
+                } else {
+                    if (resized || (!ghost && MorphAnchors.glyphAt(anchor) == null)) appear.snapTo(0f)
+                    else appear.animateTo(0f, androidx.compose.animation.core.tween(130))
+                    gone()
+                    presence?.done()
+                    val action = chosenAction
+                    chosenAction = null
+                    if (action != null) android.os.Handler(android.os.Looper.getMainLooper()).post { action() }
+                }
+            }
+            Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss))
+            val local = Rect(host.windowToLocal(anchor.topLeft), host.windowToLocal(anchor.bottomRight))
+            val margin = with(density) { 12.dp.toPx() }
+            val widthPx = with(density) { menuWidth.toPx() }
+            var fromRight by remember { mutableStateOf(true) }
+            var fromBelow by remember { mutableStateOf(true) }
+            val c = clear
+            val menuShape = RoundedRectangle(MorphMenuRadius)
+            val cardBg = if (c.clean) c.solidPanel else if (c.dark) Color(0xF0181A36) else Color(0xF2F7F9FD)
+            val borderCol = if (c.dark) Color.White.copy(alpha = 0.16f) else c.ink.copy(alpha = 0.10f)
+            val menuInk = c.ink
+            Layout(
+                content = {
+                    CompositionLocalProvider(LocalGlassInk provides menuInk, LocalMenuInk provides menuInk) {
+                        Column(
+                            Modifier
+                                .width(menuWidth)
+                                .graphicsLayer {
+                                    val v = appear.value
+                                    val s = lerp(0.84f, 1f, v).coerceAtLeast(0.75f)
+                                    scaleX = s
+                                    scaleY = s
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (fromRight) 1f else 0f, if (fromBelow) 0f else 1f)
+                                    alpha = if (resized) 0f else v.coerceIn(0f, 1f)
+                                    shadowElevation = 8.dp.toPx()
+                                    shape = menuShape
+                                    clip = true
+                                }
+                                .background(cardBg, menuShape)
+                                .border(1.dp, borderCol, menuShape)
+                                .heightIn(max = maxHeight)
+                                .fadingVerticalScroll(),
+                        ) {
+                            Spacer(Modifier.height(6.dp))
+                            body(shut) { action -> if (chosenAction == null) { chosenAction = action; onDismiss() } }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize().onGloballyPositioned { MorphAnchors.shownAt(anchor) },
+            ) { measurables, constraints ->
+                val p = measurables.first().measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight))
+                val origin = host.originInWindow
+                val root = view.rootView
+                val barTop = (bars.getTop(this) - origin.y).coerceAtLeast(0f)
+                val barBottom = (bars.getBottom(this) - (root.height - origin.y - constraints.maxHeight)).coerceAtLeast(0f)
+                val barLeft = (bars.getLeft(this, layoutDirection) - origin.x).coerceAtLeast(0f)
+                val barRight = (bars.getRight(this, layoutDirection) - (root.width - origin.x - constraints.maxWidth)).coerceAtLeast(0f)
+                val right = local.center.x > constraints.maxWidth / 2f
+                fromRight = right
+                val below = local.top + p.height < constraints.maxHeight - barBottom - margin
+                fromBelow = below
+                val minX = barLeft + margin
+                val maxX = (constraints.maxWidth - barRight - widthPx - margin).coerceAtLeast(minX)
+                val minY = barTop + margin
+                val maxY = (constraints.maxHeight - barBottom - p.height - margin).coerceAtLeast(minY)
+                val x = (if (right) local.right - widthPx else local.left).coerceIn(minX, maxX)
+                val y = (if (below) local.top else local.bottom - p.height).coerceIn(minY, maxY)
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    p.place(IntOffset(x.roundToInt(), y.roundToInt()))
+                }
+            }
+            return@GlassOverlay
+        }
 
         // Three flowing movements, each starting as the one before settles: the circle first drops
         // about a centimetre (a tall capsule), then spreads to the menu's full width, then pours down to
@@ -329,19 +418,20 @@ private fun RectMorphSurface(
             fromRight -> Alignment.BottomEnd
             else -> Alignment.BottomStart
         }
-        // the frost comes in as the glass opens (the button's own clear glass at first); never a new tint
-        val frost = lerp(2f, 14f, tall.value.coerceIn(0f, 1f)).dp
-        // the glass reads what is behind it and takes dark ink over light, white over dark (Night mode's
-        // black pages, a white document, the aurora): the glyph and rows always stand out
-        val luminance = rememberGlassLuminance(enabled = true, once = true)
-        val inkColor = adaptiveInk(luminance, clear.ink)
+        // Keep blur fixed during motion so RenderEffect isn't rebuilt every animation frame.
+        val frost = if (GlassSettings.style.isLite) 0.dp else 12.dp
+        // Only run GPU→CPU luminance readback when Adaptive luminance is enabled; otherwise use a legible theme wash.
+        val luminance = rememberGlassLuminance(enabled = GlassSettings.adaptive, once = true)
+        val c = clear
+        val menuWash = if (luminance != null) Color.Transparent else if (c.dark) Color(0xE8161932) else Color(0xECF7F9FD)
+        val inkColor = adaptiveInk(luminance, c.ink)
         Layout(
             content = {
                 CompositionLocalProvider(LocalGlassInk provides inkColor, LocalMenuInk provides inkColor) {
                     Box(
                         Modifier
                             .graphicsLayer { alpha = fade.value }
-                            .glass(shape, wash = Color.Transparent, blur = frost, lensHeight = (12f + 7f * flow).dp, lensAmount = (24f + 18f * flow).dp, luminance = luminance)
+                            .glass(shape, wash = menuWash, blur = frost, lensHeight = (12f + 4f * flow).dp, lensAmount = (24f + 10f * flow).dp, luminance = luminance)
                             .clip(shape),
                     ) {
                         // the button's glyph, where it was, fading as the glass opens

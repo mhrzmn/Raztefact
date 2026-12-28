@@ -153,8 +153,9 @@ class InteractiveHighlight(
         val progress = glowAnim.value.fastCoerceIn(0f, 1f)
         val bloom = bloomGlowAnim.value.fastCoerceIn(0f, 1f)
         if (progress > 0f || bloom > 0f) {
-            val s = shader
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && s != null) {
+            val lite = GlassSettings.style.isLite
+            val s = if (lite) null else shader
+            if (!lite && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && s != null) {
                 drawRect(Color.White.copy(0.08f * progress + 0.05f * bloom), blendMode = BlendMode.Plus)
                 val p = position(size, positionAnim.value)
                 PressGlow.update(
@@ -163,7 +164,7 @@ class InteractiveHighlight(
                 )
                 drawRect(ShaderBrush(s), blendMode = BlendMode.Plus)
             } else {
-                drawRect(Color.White.copy(0.25f * progress), blendMode = BlendMode.Plus)
+                drawRect(Color.White.copy((0.18f * progress + 0.10f * bloom).fastCoerceIn(0f, 0.35f)), blendMode = BlendMode.Plus)
             }
         }
         drawContent()

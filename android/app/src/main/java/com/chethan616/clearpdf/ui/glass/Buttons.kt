@@ -3,6 +3,8 @@ package com.chethan616.clearpdf.ui.glass
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
 
 import androidx.compose.runtime.setValue
@@ -129,6 +131,43 @@ private fun Modifier.glassControl(
         }
     }
     val style = if (around != null) GlassSettings.style.adaptiveBase else GlassSettings.style
+    if (style.isLite && around == null) {
+        val c = clear
+        val rimTop = Color.White.copy(alpha = if (c.dark) 0.24f else 0.80f)
+        val rimBottom = Color.White.copy(alpha = if (c.dark) 0.06f else 0.28f)
+        val baseFill = if (c.dark) c.frost.copy(alpha = 0.88f) else c.frost.copy(alpha = 0.88f)
+        val rimBrush = remember(c.dark) { Brush.verticalGradient(listOf(rimTop, rimBottom)) }
+        return this
+            .graphicsLayer {
+                this.shape = shape
+                clip = true
+                liquidPressTransform(highlight)
+            }
+            .drawBehind {
+                val t = tintAt?.invoke() ?: tint
+                if (t.isSpecified) {
+                    drawRect(t.copy(alpha = if (candyBase) 0.94f else 0.92f))
+                } else {
+                    drawRect(baseFill)
+                }
+                if (surface.isSpecified) drawRect(surface.copy(alpha = (surface.alpha * 0.6f).coerceIn(0f, 0.7f)))
+                val f = fill?.invoke()
+                if (f != null && f.alpha > 0f) drawRect(f)
+                drawGlassEdge(shape, edge())
+            }
+            .border(1.dp, rimBrush, shape)
+            .focusRing(source, corner = 100.dp)
+            .combinedClickable(
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClick = { if (tap != null && highlight.expandProgress < 0.5f) haptics?.play(tap); onClick() },
+                onLongClick = if (onLongClick != null) ({ armed[0] = true; haptics?.play(Feel.Bloom) }) else null,
+            )
+            .then(highlight.modifier)
+            .then(highlight.gestureModifier)
+            .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
+    }
     return this
         .then(around?.modifier ?: Modifier)
         .drawBackdrop(
@@ -231,6 +270,26 @@ fun Modifier.glassBar(shape: Shape = ChromeCapsule, surface: Color = Color.Unspe
     val style = if (around != null) GlassSettings.style.adaptiveBase else GlassSettings.style
     val currentEdge by rememberUpdatedState(edge)
     val currentLift by rememberUpdatedState(lift)
+    if (style.isLite && around == null) {
+        val c = clear
+        val rimBrush = remember(c.dark) {
+            Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.24f else 0.80f), Color.White.copy(alpha = if (c.dark) 0.06f else 0.28f)))
+        }
+        return this
+            .graphicsLayer {
+                this.shape = shape
+                clip = true
+                liquidPressTransform(highlight)
+            }
+            .drawBehind {
+                drawRect(c.frost.copy(alpha = 0.88f))
+                if (surface.isSpecified) drawRect(surface.copy(alpha = (surface.alpha * 0.6f).coerceIn(0f, 0.7f)))
+                drawGlassEdge(shape, currentEdge)
+            }
+            .border(1.dp, rimBrush, shape)
+            .then(highlight.modifier)
+            .then(highlight.gestureModifier)
+    }
     return this
         .then(around?.modifier ?: Modifier)
         .drawBackdrop(

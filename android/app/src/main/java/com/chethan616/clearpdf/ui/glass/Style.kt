@@ -30,6 +30,9 @@ data class GlassStyle(
     val tint: Float = 1f,
     val highlight: Float = 1f,
 ) {
+    /** True when blur and lens refraction are both turned off (zero-shader fast path). */
+    val isLite: Boolean get() = blur <= 0.01f && refractionHeight <= 0.01f && refractionAmount <= 0.01f
+
     companion object {
         val Default = GlassStyle()
         /** Heavier frost and wash: text stays legible over busy pages. */
@@ -179,12 +182,13 @@ object GlassSettings {
             tint = p.getFloat("tint", d.tint),
             highlight = p.getFloat("highlight", d.highlight),
         )
-        // this update turns the glass to Crystal once (the owner's choice); after that
-        // the user's own choice stands
-        if (!p.getBoolean("crystal_default_v1", false)) {
-            style = GlassStyle.Crystal
-            p.edit().putBoolean("crystal_default_v1", true).apply()
-            update(context, GlassStyle.Crystal)
+        // Migrate once off forced Crystal (heavy chromatic dispersion + depth shader on every button)
+        // to Lite on low-RAM tablets (<= ~4.5 GB) or clean Default otherwise. Users can still pick any preset.
+        if (!p.getBoolean("smooth_default_v1", false)) {
+            val target = if (isLowMemoryDevice(context)) GlassStyle.Lite else GlassStyle.Default
+            style = target
+            p.edit().putBoolean("smooth_default_v1", true).putBoolean("crystal_default_v1", true).apply()
+            update(context, target)
         }
         haptics = p.getBoolean("haptics", true)
         adaptive = p.getBoolean("adaptive", false)
@@ -216,6 +220,15 @@ object GlassSettings {
     }
 }
 
+/** True on Android low-RAM devices or phones/tablets with <= ~4.5 GB total RAM. */
+fun isLowMemoryDevice(context: Context): Boolean {
+    val am = context.getSystemService(android.app.ActivityManager::class.java) ?: return false
+    if (am.isLowRamDevice) return true
+    val mem = android.app.ActivityManager.MemoryInfo()
+    am.getMemoryInfo(mem)
+    return mem.totalMem in 1L..(4_800L * 1024L * 1024L)
+}
+
 /** The one effect stack every glass surface uses: colour (vibrancy), frost, then the lens. Pass designed px. */
 fun BackdropEffectScope.glassEffects(
     style: GlassStyle,
@@ -224,15 +237,21 @@ fun BackdropEffectScope.glassEffects(
     refractionAmountPx: Float,
     depthEffect: Boolean = false,
 ) {
+    if (style.isLite) return
     if (style.saturation == 1.5f && style.brightness == 0f) vibrancy()
     else colorControls(brightness = style.brightness, saturation = style.saturation)
-    blur(blurPx * style.blur)
-    lens(
-        refractionHeightPx * style.refractionHeight,
-        refractionAmountPx * style.refractionAmount,
-        depthEffect = depthEffect || style.depthEffect,
-        chromaticAberration = style.chromaticAberration,
-    )
+    val b = (blurPx * style.blur).coerceAtMost(32f)
+    if (b > 0.5f) blur(b)
+    val rh = refractionHeightPx * style.refractionHeight
+    val ra = refractionAmountPx * style.refractionAmount
+    if (rh > 0.5f && ra > 0.5f) {
+        lens(
+            rh,
+            ra,
+            depthEffect = depthEffect || style.depthEffect,
+            chromaticAberration = style.chromaticAberration,
+        )
+    }
 }
 
 /**

@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -120,6 +121,7 @@ fun PageCanvas(
     Box(
         modifier
             .fillMaxSize()
+            .clipToBounds()
             .onSizeChanged { s: IntSize -> state.setViewport(s.width.toFloat(), s.height.toFloat()) }
             .pointerInput(state, gesturesEnabled) {
                 if (!gesturesEnabled) return@pointerInput
@@ -363,7 +365,7 @@ private fun DrawScope.drawImageIn(img: PageImage, dst: Rect, invert: Boolean) {
         srcSize = IntSize(img.bitmap.width, img.bitmap.height),
         dstOffset = IntOffset(l, t),
         dstSize = IntSize((dst.right.roundToInt() - l).coerceAtLeast(1), (dst.bottom.roundToInt() - t).coerceAtLeast(1)),
-        filterQuality = FilterQuality.Medium,
+        filterQuality = FilterQuality.Low,
         colorFilter = if (invert) invertFilter else null,
     )
 }
